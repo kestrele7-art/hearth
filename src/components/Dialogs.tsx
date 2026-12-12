@@ -1,0 +1,187 @@
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { supabase } from '../lib/supabase'
+import { USERNAME_RE, attempt, check, errorText, resizeAvatar } from '../lib/util'
+import type { Channel, Profile, Server } from '../lib/types'
+import { Avatar, Modal } from './ui'
+
+/** A small form that shows errors and disables its button while working. */
+function ActionForm({ button, onSubmit, children }: { button: string; onSubmit: () => Promise<void>; children: ReactNode }) {
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      await onSubmit()
+    } catch (err) {
+      setError(errorText(err))
+    }
+    setBusy(false)
+  }
+  return (
+    <form onSubmit={submit} className="space-y-2">
+      {children}
+      {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+      <button className="btn w-full" disabled={busy}>{button}</button>
+    </form>
+  )
+}
+
+export function AddServerDialog({ onClose, onDone }: { onClose: () => void; onDone: (serverId: string) => void }) {
+  const [name, setName] = useState('')
+  const [code, setCode] = useState('')
+  return (
+    <Modal title="Add a server" onClose={onClose}>
+      <div className="space-y-6">
+        <ActionForm button="Create server" onSubmit={async () => onDone(check(await supabase.rpc('create_server', { server_name: name.trim() })) as string)}>
+          <label className="label" htmlFor="server-name">New server name</label>
+          <input id="server-name" className="input" required maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
+        </ActionForm>
+        <ActionForm button="Join server" onSubmit={async () => onDone(check(await supabase.rpc('join_server', { invite_code: code.trim() })) as string)}>
+          <label className="label" htmlFor="invite-code">Or join with an invite code</label>
+          <input id="invite-code" className="input" required maxLength={40} value={code} onChange={(e) => setCode(e.target.value)} />
+        </ActionForm>
+      </div>
+    </Modal>
+  )
+}
+
+export function ChannelDialog({ server, onClose, onDone }: { server: Server; onClose: () => void; onDone: (c: Channel) => void }) {
+  const [name, setName] = useState('')
+  const [type, setType] = useState<'text' | 'voice'>('text')
+  return (
+    <Modal title="New channel" onClose={onClose}>
+      <ActionForm
+        button="Create channel"
+        onSubmit={async () => {
+          const res = await supabase.from('channels').insert({ server_id: server.id, name: name.trim(), type }).select('id, server_id, name, type').single()
+          if (res.error?.code === '23505') throw new Error('A channel with that name already exists.')
+          onDone(check(res) as Channel)
+        }}
+      >
+        <label className="label" htmlFor="channel-name">Name</label>
+        <input id="channel-name" className="input" required maxLength={30} value={name} onChange={(e) => setName(e.target.value)} />
+        <label className="label" htmlFor="channel-type">Type</label>
+        <select id="channel-type" className="input" value={type} onChange={(e) => setType(e.target.value as 'text' | 'voice')}>
+          <option value="text">Text</option>
+          <option value="voice">Voice</option>
+        </select>
+      </ActionForm>
+    </Modal>
+  )
+}
+
+export function ServerDialog({ server, isOwner, onClose }: { server: Server; isOwner: boolean; onClose: () => void }) {
+  const [code, setCode] = useState('')
+  const [name, setName] = useState(server.name)
+  const [copied, setCopied] = useState(false)
+
+  useEffect(() => {
+    if (!isOwner) return
+    supabase.from('server_invites').select('code').eq('server_id', server.id).single().then(({ data }) => setCode(data?.code ?? ''))
+  }, [server.id, isOwner])
+
+  if (!isOwner) {
+    return (
+      <Modal title={server.name} onClose={onClose}>
+        <p className="mb-4 text-sm text-muted">Only the owner can see the invite code.</p>
+        <button
+          className="btn-danger w-full"
+          onClick={async () => {
+            if (confirm(`Leave ${server.name}?`) && (await attempt(async () => check(await supabase.rpc('leave_server', { sid: server.id }))))) onClose()
+          }}
+        >
+          Leave server
+        </button>
+      </Modal>
+    )
+  }
+  return (
+    <Modal title="Server settings" onClose={onClose}>
+      <div className="space-y-5">
+        <div>
+          <span className="label">Invite code (send this to friends)</span>
+          <div className="flex gap-2">
+            <input className="input font-mono" readOnly aria-label="Invite code" value={code} onFocus={(e) => e.target.select()} />
+            <button className="btn-ghost" onClick={() => void navigator.clipboard.writeText(code).then(() => setCopied(true))}>{copied ? 'Copied' : 'Copy'}</button>
+          </div>
+          <button className="link mt-1" onClick={() => void attempt(async () => { setCode(check(await supabase.rpc('regenerate_invite', { sid: server.id })) as string); setCopied(false) })}>
+            Make a new code (the old one stops working)
+          </button>
+        </div>
+        <ActionForm button="Rename server" onSubmit={async () => { check(await supabase.from('servers').update({ name: name.trim() }).eq('id', server.id)); onClose() }}>
+          <label className="label" htmlFor="rename">Name</label>
+          <input id="rename" className="input" required maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
+        </ActionForm>
+        <button
+          className="btn-danger w-full"
+          onClick={async () => {
+            if (confirm(`Permanently delete ${server.name} and all its messages?`) && (await attempt(async () => check(await supabase.rpc('delete_server', { sid: server.id }))))) onClose()
+          }}
+        >
+          Delete server
+        </button>
+      </div>
+    </Modal>
+  )
+}
+
+export function SettingsDialog({ profile, onClose, onSaved }: { profile: Profile; onClose: () => void; onSaved: () => void }) {
+  const [username, setUsername] = useState(profile.username)
+  const [password, setPassword] = useState('')
+  const [note, setNote] = useState('')
+
+  const upload = (file: File | undefined) =>
+    file &&
+    attempt(async () => {
+      const path = `${profile.id}/${Date.now()}.webp`
+      const { error } = await supabase.storage.from('avatars').upload(path, await resizeAvatar(file), { contentType: 'image/webp' })
+      if (error) throw new Error(error.message)
+      check(await supabase.from('profiles').update({ avatar_path: path }).eq('id', profile.id))
+      if (profile.avatar_path) await supabase.storage.from('avatars').remove([profile.avatar_path])
+      onSaved()
+    })
+
+  return (
+    <Modal title="Account settings" onClose={onClose}>
+      <div className="space-y-5">
+        <label className="flex cursor-pointer items-center gap-3">
+          <Avatar user={profile} size={56} />
+          <span className="text-sm">
+            Change profile picture
+            <input type="file" accept="image/png,image/jpeg,image/webp" className="mt-1 block w-full text-xs text-muted" onChange={(e) => void upload(e.target.files?.[0])} />
+          </span>
+        </label>
+        <ActionForm
+          button="Save username"
+          onSubmit={async () => {
+            if (!USERNAME_RE.test(username)) throw new Error('Username: 3-20 letters, numbers or _')
+            const res = await supabase.from('profiles').update({ username }).eq('id', profile.id)
+            if (res.error?.code === '23505') throw new Error('That username is taken.')
+            check(res)
+            onSaved()
+          }}
+        >
+          <label className="label" htmlFor="username">Username</label>
+          <input id="username" className="input" maxLength={20} value={username} onChange={(e) => setUsername(e.target.value)} />
+        </ActionForm>
+        <ActionForm
+          button="Change password"
+          onSubmit={async () => {
+            if (password.length < 8) throw new Error('Password must be at least 8 characters.')
+            const { error } = await supabase.auth.updateUser({ password })
+            if (error) throw error
+            setPassword('')
+            setNote('Password changed.')
+          }}
+        >
+          <label className="label" htmlFor="new-password">New password</label>
+          <input id="new-password" className="input" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          {note && <p className="text-sm text-emerald-400">{note}</p>}
+        </ActionForm>
+        <button className="btn-ghost w-full" onClick={() => void supabase.auth.signOut()}>Log out</button>
+      </div>
+    </Modal>
+  )
+}

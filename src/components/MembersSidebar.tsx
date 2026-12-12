@@ -1,0 +1,48 @@
+import { supabase } from '../lib/supabase'
+import { attempt, check } from '../lib/util'
+import type { Member } from '../hooks/useData'
+import type { Profile, Server } from '../lib/types'
+import { Avatar } from './ui'
+
+interface Props {
+  server: Server
+  members: Member[]
+  online: Set<string>
+  userId: string
+  onMessage: (user: Profile) => void
+}
+
+export default function MembersSidebar({ server, members, online, userId, onMessage }: Props) {
+  const isOwner = server.owner_id === userId
+  const groups = [
+    { label: 'Online', list: members.filter((m) => online.has(m.id)), on: true },
+    { label: 'Offline', list: members.filter((m) => !online.has(m.id)), on: false },
+  ]
+  return (
+    <div className="h-full w-56 overflow-y-auto bg-side p-2">
+      {groups.map((g) => (
+        <section key={g.label}>
+          <h3 className="heading">{g.label} — {g.list.length}</h3>
+          {g.list.map((m) => (
+            <div key={m.id} data-testid="member" className={`group flex items-center gap-2 rounded-md px-2 py-1 hover:bg-raised ${g.on ? '' : 'opacity-50'}`}>
+              <Avatar user={m} online={g.on} />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm">{m.username}{m.owner && <span title="Owner"> 👑</span>}</div>
+                {m.id !== userId && (
+                  <div className="flex gap-2">
+                    <button className="link" onClick={() => onMessage(m)}>Message</button>
+                    {isOwner && (
+                      <button className="link" onClick={() => confirm(`Remove ${m.username}? The invite code will also change.`) && void attempt(async () => check(await supabase.rpc('kick_member', { sid: server.id, target: m.id })))}>
+                        Kick
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+        </section>
+      ))}
+    </div>
+  )
+}
