@@ -1,9 +1,11 @@
 import type { ReactNode } from 'react'
 import { avatarUrl } from '../lib/util'
+import { DECORATIONS } from '../lib/cosmetics'
 import type { Profile } from '../lib/types'
 
 /** `speaking` draws the orange ring around the picture, like Discord. */
-export function Avatar({ user, size = 32, online, speaking }: { user: Profile | null | undefined; size?: number; online?: boolean; speaking?: boolean }) {
+export function Avatar({ user, size = 32, online, speaking, decoration }: { user: Profile | null | undefined; size?: number; online?: boolean; speaking?: boolean; decoration?: string | null }) {
+  const deco = decoration === undefined ? user?.equipped_decoration : decoration
   const url = avatarUrl(user?.avatar_path ?? null)
   return (
     <span
@@ -24,6 +26,7 @@ export function Avatar({ user, size = 32, online, speaking }: { user: Profile | 
           {(user?.username ?? '?')[0].toUpperCase()}
         </span>
       )}
+      {deco && DECORATIONS[deco]?.draw(size)}
       {online !== undefined && (
         <span title={online ? 'Online' : 'Offline'} className={`absolute -right-0.5 -bottom-0.5 h-3 w-3 rounded-full border-2 border-side ${online ? 'bg-emerald-500' : 'bg-zinc-500'}`} />
       )}

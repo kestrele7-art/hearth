@@ -9,10 +9,11 @@ interface Props {
   friends: Friendship[]
   online: Set<string>
   onMessage: (user: Profile) => void
+  onProfile?: (userId: string) => void
   onChanged: () => void
 }
 
-export default function FriendsView({ userId, friends, online, onMessage, onChanged }: Props) {
+export default function FriendsView({ userId, friends, online, onMessage, onProfile, onChanged }: Props) {
   const [search, setSearch] = useState('')
   const [results, setResults] = useState<Profile[]>([])
 
@@ -22,7 +23,7 @@ export default function FriendsView({ userId, friends, online, onMessage, onChan
     let cancelled = false
     const timer = setTimeout(async () => {
       const { data } = await supabase
-        .from('profiles').select('id, username, avatar_path')
+        .from('profiles').select('id, username, avatar_path, equipped_decoration')
         .ilike('username', `%${term.replace(/_/g, '\\_')}%`).neq('id', userId).order('username').limit(10)
       if (!cancelled) setResults(data ?? [])
     }, 300)
@@ -40,8 +41,8 @@ export default function FriendsView({ userId, friends, online, onMessage, onChan
 
   const row = (user: Profile, actions: ReactNode, status?: boolean) => (
     <div key={user.id} data-testid="user-row" className="flex flex-wrap items-center gap-3 border-b border-line py-2">
-      <Avatar user={user} online={status} />
-      <span className="min-w-0 flex-1 truncate text-sm font-medium">{user.username}</span>
+      <button className="cursor-pointer" aria-label={`View ${user.username}'s profile`} onClick={() => onProfile?.(user.id)}><Avatar user={user} online={status} /></button>
+      <span className="min-w-0 flex-1 cursor-pointer truncate text-sm font-medium hover:underline" onClick={() => onProfile?.(user.id)}>{user.username}</span>
       {actions}
     </div>
   )

@@ -33,5 +33,5 @@ export function useWallet(userId: string) {
   }, [earned])
 
   const dismiss = useCallback(() => setEarned(0), [])
-  return { credits, earned, dismiss }
+  return { credits, earned, dismiss, setCredits }
 }

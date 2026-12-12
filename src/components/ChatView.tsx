@@ -18,7 +18,7 @@ export interface ChatSource {
 }
 
 const select = (s: ChatSource) =>
-  `id, author_id, content, image_path, created_at, edited_at, author:profiles!${s.table}_author_id_fkey(id, username, avatar_path)`
+  `id, author_id, content, image_path, created_at, edited_at, author:profiles!${s.table}_author_id_fkey(id, username, avatar_path, equipped_decoration)`
 
 const byTime = (a: Message, b: Message) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)
 
@@ -28,7 +28,7 @@ function merge(list: Message[], incoming: Message[]) {
   return [...map.values()].sort(byTime)
 }
 
-export default function ChatView({ source, userId, title }: { source: ChatSource; userId: string; title: string }) {
+export default function ChatView({ source, userId, title, onProfile }: { source: ChatSource; userId: string; title: string; onProfile?: (userId: string) => void }) {
   const [messages, setMessages] = useState<Message[]>([])
   const [hasOlder, setHasOlder] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -200,10 +200,10 @@ export default function ChatView({ source, userId, title }: { source: ChatSource
         {!loading && messages.length === 0 && <p className="py-8 text-center text-sm text-muted">No messages yet. Say hello to {title}!</p>}
         {messages.map((m) => (
           <div key={m.id} data-testid="message" className="group flex gap-3 rounded-md px-1 py-1.5 hover:bg-raised/40">
-            <Avatar user={m.author} size={36} />
+            <button className="h-9 shrink-0 cursor-pointer self-start" aria-label="View profile" onClick={() => onProfile?.(m.author_id)}><Avatar user={m.author} size={36} /></button>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-baseline gap-x-2">
-                <span className="text-sm font-semibold">{m.author?.username ?? 'Unknown'}</span>
+                <span className="cursor-pointer text-sm font-semibold hover:underline" onClick={() => onProfile?.(m.author_id)}>{m.author?.username ?? 'Unknown'}</span>
                 <span className="text-xs text-muted">{formatTime(m.created_at)}</span>
                 {m.author_id === userId && editing?.id !== m.id && (
                   <span className="ml-auto flex gap-2 md:invisible md:group-hover:visible md:group-focus-within:visible">

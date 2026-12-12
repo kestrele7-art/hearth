@@ -26,3 +26,25 @@ body { background: var(--color-main); color: var(--color-ink); font-family: ui-s
   .row-active { @apply bg-raised text-ink; }
   .heading { @apply px-2 pt-4 pb-1 text-xs font-semibold uppercase tracking-wide text-muted; }
 }
+
+/* Animations for decorations, effects and frames (see src/lib/cosmetics.tsx) */
+@keyframes h-spin { to { transform: rotate(360deg); } }
+@keyframes h-pulse { 0%, 100% { opacity: 0.75; } 50% { opacity: 1; } }
+@keyframes h-aurora { to { background-position: 300% 0; } }
+@keyframes h-fall {
+  0% { transform: translateY(0) rotate(0deg); opacity: 0; }
+  10% { opacity: 0.9; }
+  100% { transform: translateY(520px) rotate(200deg); opacity: 0; }
+}
+@keyframes h-rise {
+  0% { transform: translateY(0) scale(1); opacity: 0; }
+  15% { opacity: 0.9; }
+  100% { transform: translateY(-520px) scale(1.4); opacity: 0; }
+}
+@keyframes h-twinkle {
+  0%, 100% { opacity: 0; transform: scale(0.4); }
+  50% { opacity: 1; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .h-anim { animation: none !important; }
+}

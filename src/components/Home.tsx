@@ -9,16 +9,19 @@ import { Avatar } from './ui'
 import { AddServerDialog, ChannelDialog, ServerDialog, SettingsDialog } from './Dialogs'
 import ChatView from './ChatView'
 import FriendsView from './FriendsView'
+import ProfileDialog from './ProfileDialog'
+import ShopView from './ShopView'
 import MembersSidebar from './MembersSidebar'
 import { VoiceBar, VoiceChannel } from './VoicePanel'
 
-type View = { serverId: string; channelId?: string } | { serverId: null; conversationId?: string }
+type View = { serverId: string; channelId?: string } | { serverId: null; conversationId?: string; shop?: boolean }
 type Dialog = 'add' | 'channel' | 'server' | 'settings' | null
 
 export default function Home({ userId }: { userId: string }) {
   const [view, setView] = useState<View>({ serverId: null })
   const [dialog, setDialog] = useState<Dialog>(null)
   const [drawer, setDrawer] = useState<'nav' | 'members' | null>(null) // small screens
+  const [profileId, setProfileId] = useState<string | null>(null)
   const [unread, setUnread] = useState<Set<string>>(new Set())
   const viewRef = useRef(view)
   viewRef.current = view
@@ -42,6 +45,7 @@ export default function Home({ userId }: { userId: string }) {
   const channel = view.serverId !== null ? textChannels.find((c) => c.id === view.channelId) ?? textChannels[0] : undefined
   const conversation = view.serverId === null ? data.conversations.data.find((c) => c.id === view.conversationId) : undefined
   const isOwner = server?.owner_id === userId
+  const inShop = view.serverId === null && !!view.shop
 
   // You were removed, or the server was deleted.
   useEffect(() => {
@@ -89,7 +93,7 @@ export default function Home({ userId }: { userId: string }) {
   }
 
   const requests = data.friends.data.filter((f) => f.status === 'pending' && f.addressee_id === userId).length
-  const title = server ? (channel ? `#${channel.name}` : server.name) : conversation ? `@${conversation.other.username}` : 'Friends'
+  const title = server ? (channel ? `#${channel.name}` : server.name) : conversation ? `@${conversation.other.username}` : inShop ? 'Shop' : 'Friends'
   const loadError = data.profile.error || data.servers.error || data.friends.error || serverData.channels.error
 
   return (
@@ -155,9 +159,12 @@ export default function Home({ userId }: { userId: string }) {
               </>
             ) : (
               <>
-                <button className={`row ${!conversation ? 'row-active' : ''}`} onClick={() => go({ serverId: null })}>
+                <button className={`row ${!conversation && !inShop ? 'row-active' : ''}`} onClick={() => go({ serverId: null })}>
                   <span aria-hidden>👥</span> Friends
                   {requests > 0 && <span className="ml-auto rounded-full bg-red-500 px-1.5 text-xs text-white">{requests}</span>}
+                </button>
+                <button className={`row ${inShop ? 'row-active' : ''}`} onClick={() => go({ serverId: null, shop: true })}>
+                  <span aria-hidden>🛍️</span> Shop
                 </button>
                 <h3 className="heading">Messages</h3>
                 {data.conversations.data.map((c) => (
@@ -172,7 +179,7 @@ export default function Home({ userId }: { userId: string }) {
           </div>
           <VoiceBar voice={voice} engine={engine} channelName={voiceName.current} />
           <div className="flex items-center gap-2 bg-rail/70 p-2">
-            <Avatar user={me} online speaking={!!voice.speaking[userId]} />
+            <button className="cursor-pointer" aria-label="My profile" onClick={() => setProfileId(userId)}><Avatar user={me} online speaking={!!voice.speaking[userId]} /></button>
             <div className="min-w-0 flex-1">
               <div data-testid="my-name" className="truncate text-sm font-semibold">{me?.username}</div>
               {wallet.credits !== null && (
@@ -195,20 +202,22 @@ export default function Home({ userId }: { userId: string }) {
         {loadError && <p role="alert" className="bg-red-950/60 p-2 text-center text-sm text-red-200">Could not load data: {loadError}</p>}
         {server ? (
           channel ? (
-            <ChatView key={channel.id} userId={userId} title={`#${channel.name}`} source={{ table: 'messages', column: 'channel_id', id: channel.id, topic: `server:${server.id}`, event: 'message' }} />
+            <ChatView key={channel.id} userId={userId} onProfile={setProfileId} title={`#${channel.name}`} source={{ table: 'messages', column: 'channel_id', id: channel.id, topic: `server:${server.id}`, event: 'message' }} />
           ) : (
             <p className="p-8 text-center text-muted">{serverData.channels.loaded ? 'No text channels yet.' : 'Loading…'}</p>
           )
         ) : conversation ? (
-          <ChatView key={conversation.id} userId={userId} title={`@${conversation.other.username}`} source={{ table: 'direct_messages', column: 'conversation_id', id: conversation.id, topic: `user:${userId}`, event: 'dm' }} />
+          <ChatView key={conversation.id} userId={userId} onProfile={setProfileId} title={`@${conversation.other.username}`} source={{ table: 'direct_messages', column: 'conversation_id', id: conversation.id, topic: `user:${userId}`, event: 'dm' }} />
+        ) : inShop ? (
+          <ShopView userId={userId} me={me} credits={wallet.credits} onCredits={wallet.setCredits} onProfileChanged={() => { void data.profile.reload(); void serverData.members.reload() }} />
         ) : (
-          <FriendsView userId={userId} friends={data.friends.data} online={online} onMessage={openDm} onChanged={() => void data.friends.reload()} />
+          <FriendsView userId={userId} friends={data.friends.data} online={online} onMessage={openDm} onProfile={setProfileId} onChanged={() => void data.friends.reload()} />
         )}
       </main>
 
       {server && (
         <div className={`fixed inset-y-0 right-0 z-30 transition-transform lg:static lg:translate-x-0 ${drawer === 'members' ? 'translate-x-0' : 'translate-x-full'}`}>
-          <MembersSidebar server={server} members={members} online={online} userId={userId} onMessage={openDm} speaking={voice.serverId === server.id ? voice.speaking : undefined} />
+          <MembersSidebar server={server} members={members} online={online} userId={userId} onMessage={openDm} onProfile={setProfileId} speaking={voice.serverId === server.id ? voice.speaking : undefined} />
         </div>
       )}
 
@@ -220,6 +229,15 @@ export default function Home({ userId }: { userId: string }) {
           <span className="font-semibold text-amber-300">🍲 +{wallet.earned} Soup credits</span>
           <span className="block text-xs text-muted">Daily login bonus. See you tomorrow!</span>
         </button>
+      )}
+
+      {profileId && (
+        <ProfileDialog
+          key={profileId} userId={profileId} me={userId} online={online}
+          onClose={() => setProfileId(null)} onMessage={openDm}
+          onSaved={() => { void data.profile.reload(); void serverData.members.reload() }}
+          onOpenShop={() => go({ serverId: null, shop: true })}
+        />
       )}
 
       {dialog === 'add' && (

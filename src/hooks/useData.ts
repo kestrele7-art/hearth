@@ -4,7 +4,7 @@ import { check, errorText } from '../lib/util'
 import type { Channel, Conversation, Friendship, Profile, Server, VoiceParticipant } from '../lib/types'
 import { useLive } from './useLive'
 
-const PROFILE = 'id, username, avatar_path'
+const PROFILE = 'id, username, avatar_path, equipped_decoration'
 
 /** Loads data, and reloads it when key changes or reload() is called. */
 function useLoad<T>(key: string | null, empty: T, load: () => Promise<T>) {
