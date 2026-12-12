@@ -1,7 +1,9 @@
 // Everything you can buy in the Shop is drawn here.
 // TO ADD AN ITEM: (1) add an entry below with a new id, (2) add a matching row to
 // shop_items in Supabase (see the catalog at the bottom of migration-003-shop-profiles.sql).
-import type { CSSProperties, ReactNode } from 'react'
+import { useEffect, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import { supabase } from './supabase'
+import type { ItemConfig } from './types'
 
 export type CosmeticKind = 'decoration' | 'effect' | 'frame'
 
@@ -94,8 +96,9 @@ const rnd = (i: number, salt: number) => {
   return x - Math.floor(x)
 }
 
-export function ProfileEffect({ id }: { id: string | null | undefined }) {
-  const cfg = id ? EFFECTS[id] : undefined
+export function ProfileEffect({ id, config }: { id?: string | null; config?: ItemConfig | null }) {
+  const def = useCosmetic(id)
+  const cfg = config ? effectFromConfig(config) : id ? EFFECTS[id] ?? (def?.kind === 'effect' ? effectFromConfig(def.config) : undefined) : undefined
   if (!cfg) return null
   return (
     <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -135,17 +138,133 @@ export const FRAMES: Record<string, { name: string; style: CSSProperties }> = {
 }
 
 /** Wraps a card in the chosen frame (or a plain thin border if none). */
-export function Frame({ id, children, className = '' }: { id: string | null | undefined; children: ReactNode; className?: string }) {
-  const frame = id ? FRAMES[id] : undefined
+export function Frame({ id, config, children, className = '' }: { id?: string | null; config?: ItemConfig | null; children: ReactNode; className?: string }) {
+  const def = useCosmetic(id)
+  const style = config ? frameFromConfig(config) : id ? FRAMES[id]?.style ?? (def?.kind === 'frame' ? frameFromConfig(def.config) : undefined) : undefined
   return (
-    <div className={`h-anim rounded-2xl ${className}`} style={frame ? { padding: 3, ...frame.style } : { padding: 1, background: 'var(--color-line)' }}>
+    <div className={`h-anim rounded-2xl ${className}`} style={style ? { padding: 3, ...style } : { padding: 1, background: 'var(--color-line)' }}>
       {children}
     </div>
   )
 }
 
 export const cosmeticName = (kind: CosmeticKind, id: string) =>
-  (kind === 'decoration' ? DECORATIONS[id]?.name : kind === 'effect' ? EFFECTS[id]?.name : FRAMES[id]?.name) ?? id
+  (kind === 'decoration' ? DECORATIONS[id]?.name : kind === 'effect' ? EFFECTS[id]?.name : FRAMES[id]?.name) ?? community.get(id)?.name ?? id
 
 export const hasDefinition = (kind: CosmeticKind, id: string) =>
   kind === 'decoration' ? id in DECORATIONS : kind === 'effect' ? id in EFFECTS : id in FRAMES
+
+// ------------------------------------------------------------ Community items
+// Items made by users are stored as a small "recipe" (colors, animation, an emoji).
+// These functions turn a recipe into the same kind of drawing the built-in items use.
+export const ANIMS = {
+  decoration: [['none', 'Still'], ['spin', 'Spinning'], ['pulse', 'Pulsing']],
+  frame: [['none', 'Still'], ['flow', 'Flowing colors']],
+} as const
+export const MODES = [['twinkle', 'Twinkle'], ['fall', 'Falling'], ['rise', 'Rising']] as const
+
+// A gradient needs at least two colors, so a single color is doubled.
+const palette = (c: ItemConfig) => (c.colors.length === 1 ? [c.colors[0], c.colors[0]] : c.colors)
+
+export function decorationFromConfig(c: ItemConfig, s: number): ReactNode {
+  const colors = palette(c)
+  const spin = c.anim === 'spin'
+  const pulse = c.anim === 'pulse'
+  return (
+    <>
+      {ring(s, `conic-gradient(from 30deg, ${[...colors, colors[0]].join(', ')})`, Math.max(2, s * 0.08), {
+        animation: spin ? 'h-spin 3s linear infinite' : pulse ? 'h-pulse 1.4s ease-in-out infinite' : undefined,
+        filter: `drop-shadow(0 0 3px ${colors[0]}99)`,
+      })}
+      {c.emoji && (
+        <span aria-hidden className="pointer-events-none absolute leading-none" style={{ right: -s * 0.18, bottom: -s * 0.18, fontSize: Math.max(10, s * 0.46), filter: 'drop-shadow(0 1px 2px rgba(0,0,0,.6))' }}>
+          {c.emoji}
+        </span>
+      )}
+    </>
+  )
+}
+
+export function frameFromConfig(c: ItemConfig): CSSProperties {
+  const colors = palette(c)
+  const flow = c.anim === 'flow'
+  return {
+    background: `linear-gradient(${flow ? '120deg' : '135deg'}, ${[...colors, ...(flow ? [colors[0]] : [])].join(', ')})`,
+    ...(flow ? { backgroundSize: '300% 100%', animation: 'h-aurora 6s linear infinite' } : {}),
+    boxShadow: `0 0 16px ${colors[0]}80`,
+  }
+}
+
+export function effectFromConfig(c: ItemConfig): Particles {
+  const mode = (c.mode as Particles['mode']) ?? 'twinkle'
+  return c.emoji
+    ? { name: '', mode, count: 18, glyph: c.emoji, size: [10, 20], seconds: [3, 7] }
+    : { name: '', mode, count: 20, dot: c.colors[0], size: mode === 'rise' ? [3, 8] : [4, 10], seconds: [3, 7] }
+}
+
+export interface CommunityDef { id: string; kind: CosmeticKind; name: string; config: ItemConfig }
+
+// A small shared notebook of every community item this browser has heard of, so
+// avatars and profile cards can draw other people's items.
+const community = new Map<string, CommunityDef>()
+const asked = new Set<string>()
+const waiting = new Set<string>()
+let version = 0
+const listeners = new Set<() => void>()
+const bump = () => {
+  version++
+  listeners.forEach((l) => l())
+}
+
+export function registerCommunityItems(list: CommunityDef[]) {
+  let changed = false
+  for (const d of list) {
+    asked.add(d.id)
+    if (!d.config) continue
+    const old = community.get(d.id)
+    if (!old || old.name !== d.name || JSON.stringify(old.config) !== JSON.stringify(d.config)) {
+      community.set(d.id, d)
+      changed = true
+    }
+  }
+  if (changed) bump()
+}
+
+let timer: ReturnType<typeof setTimeout> | undefined
+function flush() {
+  clearTimeout(timer)
+  // Wait a moment so a whole chat of avatars becomes ONE request.
+  timer = setTimeout(async () => {
+    const ids = [...waiting].slice(0, 60)
+    ids.forEach((i) => waiting.delete(i))
+    if (ids.length) {
+      const { data } = await supabase.rpc('item_defs', { ids })
+      if (data) registerCommunityItems(data as CommunityDef[])
+    }
+    if (waiting.size) flush() // more were waiting than fit in one request
+  }, 40)
+}
+function request(id: string) {
+  if (asked.has(id)) return
+  asked.add(id)
+  waiting.add(id)
+  flush()
+}
+
+/** Subscribes to the notebook; fetches the item's recipe if it is a community item we haven't seen. */
+export function useCosmetic(id: string | null | undefined): CommunityDef | undefined {
+  useSyncExternalStore((l) => (listeners.add(l), () => void listeners.delete(l)), () => version)
+  useEffect(() => {
+    if (id && id.startsWith('c_') && !community.has(id)) request(id)
+  }, [id])
+  return id ? community.get(id) : undefined
+}
+
+/** What to draw around an avatar for this item id (built-in or community). */
+export function drawDecoration(id: string | null | undefined, size: number): ReactNode {
+  if (!id) return null
+  const builtIn = DECORATIONS[id]
+  if (builtIn) return builtIn.draw(size)
+  const def = community.get(id)
+  return def?.kind === 'decoration' ? decorationFromConfig(def.config, size) : null
+}

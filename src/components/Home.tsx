@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { attempt, check, serverArtUrl } from '../lib/util'
-import { useMyData, useOnline, useServerData } from '../hooks/useData'
+import { useMutedServers, useMyData, usePresence, useServerData } from '../hooks/useData'
+import { useLive } from '../hooks/useLive'
+import { playMessageSound, unlockAudioOnFirstTouch } from '../lib/sound'
 import { useWallet } from '../hooks/useWallet'
 import { useVoice } from '../voice/useVoice'
-import type { Channel, Profile } from '../lib/types'
-import { Avatar } from './ui'
+import type { Channel, Profile, Status } from '../lib/types'
+import { Avatar, STATUS_LABEL, StatusDot } from './ui'
 import { AddServerDialog, ChannelDialog, ServerDialog, SettingsDialog } from './Dialogs'
 import ChatView from './ChatView'
 import FriendsView from './FriendsView'
@@ -17,22 +19,61 @@ import { VoiceBar, VoiceChannel } from './VoicePanel'
 type View = { serverId: string; channelId?: string } | { serverId: null; conversationId?: string; shop?: boolean }
 type Dialog = 'add' | 'channel' | 'server' | 'settings' | null
 
+const STATUS_CHOICES: { value: Status; label: string; hint: string }[] = [
+  { value: 'online', label: 'Online', hint: 'Shows Idle by itself when you step away.' },
+  { value: 'idle', label: 'Idle', hint: 'Show a yellow dot.' },
+  { value: 'dnd', label: 'Do Not Disturb', hint: 'No message sounds at all.' },
+  { value: 'invisible', label: 'Invisible', hint: 'Appear offline to everyone.' },
+]
+
+/** Listens to one server for new messages (so you hear a ding even if you are in another channel). */
+function ServerWatcher({ serverId, onMessage }: { serverId: string; onMessage: (serverId: string, payload: Record<string, any>) => void }) {
+  useLive(`server:${serverId}`, ({ event, payload }) => {
+    if (event === 'message' && payload.op === 'INSERT') onMessage(serverId, payload)
+  })
+  return null
+}
+
 export default function Home({ userId }: { userId: string }) {
   const [view, setView] = useState<View>({ serverId: null })
   const [dialog, setDialog] = useState<Dialog>(null)
   const [drawer, setDrawer] = useState<'nav' | 'members' | null>(null) // small screens
   const [profileId, setProfileId] = useState<string | null>(null)
   const [unread, setUnread] = useState<Set<string>>(new Set())
+  const [statusMenu, setStatusMenu] = useState(false)
   const viewRef = useRef(view)
   viewRef.current = view
 
+  const presence = usePresence(userId)
+  const online = presence.online
+  const { muted, setServerMuted } = useMutedServers(userId)
+  const mineRef = useRef(presence.mine)
+  mineRef.current = presence.mine
+  const mutedRef = useRef(muted)
+  mutedRef.current = muted
+  const openChannelRef = useRef<string | undefined>(undefined)
+
+  // Ding! Not when you chose Do Not Disturb, and not for the chat you are already looking at.
+  const ding = (viewingThisChat: boolean) => {
+    if (mineRef.current === 'dnd') return
+    if (viewingThisChat && document.hasFocus() && !document.hidden) return
+    playMessageSound()
+  }
+  useEffect(() => unlockAudioOnFirstTouch(), [])
+
   const data = useMyData(userId, (conversationId, authorId) => {
     const v = viewRef.current
-    if (authorId === userId || (v.serverId === null && v.conversationId === conversationId)) return
+    if (authorId === userId) return
+    const viewing = v.serverId === null && v.conversationId === conversationId
+    ding(viewing)
+    if (viewing) return
     setUnread((u) => new Set(u).add(conversationId))
     void data.conversations.reload()
   })
-  const online = useOnline(userId)
+  const onServerMessage = (serverId: string, payload: Record<string, any>) => {
+    if (payload.author_id === userId || mutedRef.current.has(serverId)) return
+    ding(viewRef.current.serverId === serverId && openChannelRef.current === payload.channel_id)
+  }
   const server = data.servers.data.find((s) => s.id === view.serverId) ?? null
   const serverData = useServerData(server, () => void data.servers.reload())
   const { state: voice, engine } = useVoice()
@@ -43,8 +84,10 @@ export default function Home({ userId }: { userId: string }) {
   const members = serverData.members.data
   const textChannels = channels.filter((c) => c.type === 'text')
   const channel = view.serverId !== null ? textChannels.find((c) => c.id === view.channelId) ?? textChannels[0] : undefined
+  openChannelRef.current = channel?.id
   const conversation = view.serverId === null ? data.conversations.data.find((c) => c.id === view.conversationId) : undefined
   const isOwner = server?.owner_id === userId
+  const serverMuted = !!server && muted.has(server.id)
   const inShop = view.serverId === null && !!view.shop
 
   // You were removed, or the server was deleted.
@@ -98,6 +141,7 @@ export default function Home({ userId }: { userId: string }) {
 
   return (
     <div className="flex h-dvh overflow-hidden">
+      {data.servers.data.map((s) => <ServerWatcher key={s.id} serverId={s.id} onMessage={onServerMessage} />)}
       {drawer && <div className="fixed inset-0 z-20 bg-black/60 lg:hidden" onClick={() => setDrawer(null)} />}
 
       {/* Server rail + channel list */}
@@ -109,9 +153,12 @@ export default function Home({ userId }: { userId: string }) {
           </button>
           <span className="h-px w-8 shrink-0 bg-line" />
           {data.servers.data.map((s) => (
-            <button key={s.id} title={s.name} aria-label={s.name} onClick={() => go({ serverId: s.id })} className={`h-12 w-12 shrink-0 cursor-pointer overflow-hidden text-sm font-semibold uppercase transition-all ${view.serverId === s.id ? 'rounded-2xl bg-accent text-white' : 'rounded-3xl bg-side hover:rounded-2xl hover:bg-accent'}`}>
-              {s.icon_path ? <img src={serverArtUrl(s.icon_path)!} alt="" className="h-full w-full object-cover" /> : s.name.split(/\s+/).map((w) => [...w][0]).slice(0, 2).join('')}
-            </button>
+            <div key={s.id} className="relative shrink-0">
+              <button title={muted.has(s.id) ? `${s.name} (notifications off)` : s.name} aria-label={s.name} onClick={() => go({ serverId: s.id })} className={`h-12 w-12 cursor-pointer overflow-hidden text-sm font-semibold uppercase transition-all ${view.serverId === s.id ? 'rounded-2xl bg-accent text-white' : 'rounded-3xl bg-side hover:rounded-2xl hover:bg-accent'}`}>
+                {s.icon_path ? <img src={serverArtUrl(s.icon_path)!} alt="" className="h-full w-full object-cover" /> : s.name.split(/\s+/).map((w) => [...w][0]).slice(0, 2).join('')}
+              </button>
+              {muted.has(s.id) && <span aria-hidden title="Notifications off" className="pointer-events-none absolute -right-0.5 -bottom-0.5 rounded-full bg-rail px-0.5 text-[10px] leading-4">🔕</span>}
+            </div>
           ))}
           <button title="Create or join a server" aria-label="Add server" onClick={() => setDialog('add')} className="h-12 w-12 shrink-0 cursor-pointer rounded-3xl bg-side text-2xl text-emerald-400 hover:rounded-2xl">+</button>
         </nav>
@@ -169,7 +216,7 @@ export default function Home({ userId }: { userId: string }) {
                 <h3 className="heading">Messages</h3>
                 {data.conversations.data.map((c) => (
                   <button key={c.id} className={`row ${conversation?.id === c.id ? 'row-active' : ''}`} onClick={() => go({ serverId: null, conversationId: c.id })}>
-                    <Avatar user={c.other} size={28} online={online.has(c.other.id)} />
+                    <Avatar user={c.other} size={28} status={online.get(c.other.id) ?? 'offline'} />
                     <span className="truncate">{c.other.username}</span>
                     {unread.has(c.id) && <span className="ml-auto h-2.5 w-2.5 rounded-full bg-red-500" />}
                   </button>
@@ -179,11 +226,35 @@ export default function Home({ userId }: { userId: string }) {
           </div>
           <VoiceBar voice={voice} engine={engine} channelName={voiceName.current} />
           <div className="flex items-center gap-2 bg-rail/70 p-2">
-            <button className="cursor-pointer" aria-label="My profile" onClick={() => setProfileId(userId)}><Avatar user={me} online speaking={!!voice.speaking[userId]} /></button>
-            <div className="min-w-0 flex-1">
-              <div data-testid="my-name" className="truncate text-sm font-semibold">{me?.username}</div>
+            <button className="cursor-pointer" aria-label="My profile" onClick={() => setProfileId(userId)}><Avatar user={me} status={presence.myShown} speaking={!!voice.speaking[userId]} /></button>
+            <div className="relative min-w-0 flex-1">
+              <button className="block w-full cursor-pointer text-left" aria-label="Change status" aria-haspopup="menu" aria-expanded={statusMenu} onClick={() => setStatusMenu((o) => !o)}>
+                <div data-testid="my-name" className="truncate text-sm font-semibold">{me?.username}</div>
+                <div data-testid="my-status" className="truncate text-xs text-muted">{STATUS_LABEL[presence.myShown]} ▾</div>
+              </button>
               {wallet.credits !== null && (
                 <div data-testid="soup-credits" title="Soup credits: you earn 20 every day you log in" className="truncate text-xs text-amber-300">🍲 {wallet.credits.toLocaleString()}</div>
+              )}
+              {statusMenu && (
+                <>
+                  <button aria-label="Close status menu" className="fixed inset-0 z-40 cursor-default" onClick={() => setStatusMenu(false)} />
+                  <div role="menu" aria-label="Set your status" className="absolute bottom-full left-0 z-50 mb-2 w-60 rounded-lg border border-line bg-raised p-1 shadow-2xl">
+                    {STATUS_CHOICES.map((c) => (
+                      <button
+                        key={c.value} role="menuitemradio" aria-checked={presence.mine === c.value}
+                        className={`row items-start text-ink ${presence.mine === c.value ? 'row-active' : ''}`}
+                        onClick={() => { setStatusMenu(false); void attempt(() => presence.setStatus(c.value)) }}
+                      >
+                        <StatusDot status={c.value} className="mt-1 !border-raised" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-sm">{c.label}</span>
+                          <span className="block text-xs text-muted">{c.hint}</span>
+                        </span>
+                        {presence.mine === c.value && <span aria-hidden>✓</span>}
+                      </button>
+                    ))}
+                  </div>
+                </>
               )}
             </div>
             <button className="link" onClick={() => setDialog('settings')}>Settings</button>
@@ -197,6 +268,15 @@ export default function Home({ userId }: { userId: string }) {
         <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-3">
           <button className="btn-ghost md:hidden" aria-label="Open menu" onClick={() => setDrawer('nav')}>☰</button>
           <h2 className="min-w-0 flex-1 truncate font-semibold">{title}</h2>
+          {server && (
+            <button
+              className="btn-ghost" aria-pressed={serverMuted} data-testid="server-bell"
+              title={serverMuted ? 'Notifications are off for this server. Click to turn them on.' : 'Notifications are on for this server. Click to turn them off.'}
+              onClick={() => void attempt(() => setServerMuted(server.id, !serverMuted))}
+            >
+              {serverMuted ? '🔕 Off' : '🔔 On'}
+            </button>
+          )}
           {server && <button className="btn-ghost lg:hidden" onClick={() => setDrawer('members')}>Members</button>}
         </header>
         {loadError && <p role="alert" className="bg-red-950/60 p-2 text-center text-sm text-red-200">Could not load data: {loadError}</p>}
@@ -233,7 +313,7 @@ export default function Home({ userId }: { userId: string }) {
 
       {profileId && (
         <ProfileDialog
-          key={profileId} userId={profileId} me={userId} online={online}
+          key={profileId} userId={profileId} me={userId} online={online} myShown={presence.myShown}
           onClose={() => setProfileId(null)} onMessage={openDm}
           onSaved={() => { void data.profile.reload(); void serverData.members.reload() }}
           onOpenShop={() => go({ serverId: null, shop: true })}

@@ -1,18 +1,20 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { attempt, check, errorText } from '../lib/util'
-import { Frame, ProfileEffect, cosmeticName } from '../lib/cosmetics'
-import type { FullProfile, Profile } from '../lib/types'
+import { Frame, ProfileEffect, cosmeticName, useCosmetic } from '../lib/cosmetics'
+import type { FullProfile, Profile, Shown } from '../lib/types'
 import { Avatar } from './ui'
 
 const DEFAULT_BANNER = '#6d5dfc'
 const FULL = 'id, username, avatar_path, bio, pronouns, banner_color, favorite_game, games, equipped_decoration, equipped_effect, equipped_frame, created_at'
 
 /** A user's profile card. Your own card has an "Edit profile" button. */
-export default function ProfileDialog({ userId, me, online, onClose, onMessage, onSaved, onOpenShop }: {
+export default function ProfileDialog({ userId, me, online, myShown, onClose, onMessage, onSaved, onOpenShop }: {
   userId: string
   me: string
-  online: Set<string>
+  online: Map<string, Shown>
+  /** your own status, which can be Invisible */
+  myShown?: Shown | 'invisible'
   onClose: () => void
   onMessage: (user: Profile) => void
   onSaved: () => void
@@ -22,6 +24,10 @@ export default function ProfileDialog({ userId, me, online, onClose, onMessage, 
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(false)
   const mine = userId === me
+  // Makes sure community-made items on this profile are loaded (so their names show too).
+  useCosmetic(profile?.equipped_decoration)
+  useCosmetic(profile?.equipped_effect)
+  useCosmetic(profile?.equipped_frame)
 
   const load = async () => {
     const res = await supabase.from('profiles').select(FULL).eq('id', userId).single()
@@ -54,7 +60,7 @@ export default function ProfileDialog({ userId, me, online, onClose, onMessage, 
               <ProfileEffect id={profile.equipped_effect} />
               <div className="relative px-5 pb-5">
                 <div className="-mt-12 flex items-end justify-between">
-                  <span className="rounded-full bg-side p-1.5"><Avatar user={profile} size={80} online={online.has(profile.id)} /></span>
+                  <span className="rounded-full bg-side p-1.5"><Avatar user={profile} size={80} status={mine && myShown ? myShown : online.get(profile.id) ?? 'offline'} /></span>
                   <button className="link pb-1" onClick={onClose}>Close</button>
                 </div>
                 <h2 className="mt-3 text-xl font-bold">{profile.username}</h2>

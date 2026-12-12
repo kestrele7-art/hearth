@@ -15,7 +15,25 @@ export interface FullProfile extends Profile {
   equipped_frame: string | null
   created_at: string
 }
-export interface ShopItem { id: string; kind: 'decoration' | 'effect' | 'frame'; name: string; price: number }
+export type Status = 'online' | 'idle' | 'dnd' | 'invisible'
+/** What you see next to a person: their status, or offline. */
+export type Shown = 'online' | 'idle' | 'dnd' | 'offline'
+export type Visibility = 'public' | 'friends' | 'private'
+/** The look of a community-made item (checked again by the database). */
+export interface ItemConfig { colors: string[]; anim?: string; emoji?: string; mode?: string }
+export interface ShopItem {
+  id: string
+  kind: 'decoration' | 'effect' | 'frame'
+  name: string
+  price: number
+  // Only present on community items:
+  creator_id?: string | null
+  visibility?: Visibility
+  config?: ItemConfig | null
+  active?: boolean
+  created_at?: string
+  creator?: { username: string } | null
+}
 export interface Server { id: string; name: string; owner_id: string; icon_path: string | null; banner_path: string | null }
 export interface Channel { id: string; server_id: string; name: string; type: 'text' | 'voice' }
 export interface Message {

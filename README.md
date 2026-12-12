@@ -1,4 +1,4 @@
-# Hearth: a small private chat for you and your friends
+# Cheeto muncher: a small private chat for you and your friends
 
 Servers, text and voice channels, direct messages and friends.
 Built with React, TypeScript, Vite, Tailwind, Supabase and WebRTC.

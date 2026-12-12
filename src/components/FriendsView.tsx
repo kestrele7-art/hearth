@@ -1,13 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { supabase } from '../lib/supabase'
 import { attempt, check } from '../lib/util'
-import type { Friendship, Profile } from '../lib/types'
+import type { Friendship, Profile, Shown } from '../lib/types'
 import { Avatar } from './ui'
 
 interface Props {
   userId: string
   friends: Friendship[]
-  online: Set<string>
+  online: Map<string, Shown>
   onMessage: (user: Profile) => void
   onProfile?: (userId: string) => void
   onChanged: () => void
@@ -39,9 +39,9 @@ export default function FriendsView({ userId, friends, online, onMessage, onProf
   const outgoing = friends.filter((f) => f.status === 'pending' && f.requester_id === userId)
   const accepted = friends.filter((f) => f.status === 'accepted')
 
-  const row = (user: Profile, actions: ReactNode, status?: boolean) => (
+  const row = (user: Profile, actions: ReactNode, status?: Shown) => (
     <div key={user.id} data-testid="user-row" className="flex flex-wrap items-center gap-3 border-b border-line py-2">
-      <button className="cursor-pointer" aria-label={`View ${user.username}'s profile`} onClick={() => onProfile?.(user.id)}><Avatar user={user} online={status} /></button>
+      <button className="cursor-pointer" aria-label={`View ${user.username}'s profile`} onClick={() => onProfile?.(user.id)}><Avatar user={user} status={status} /></button>
       <span className="min-w-0 flex-1 cursor-pointer truncate text-sm font-medium hover:underline" onClick={() => onProfile?.(user.id)}>{user.username}</span>
       {actions}
     </div>
@@ -83,7 +83,7 @@ export default function FriendsView({ userId, friends, online, onMessage, onProf
           <button className="btn-ghost" onClick={() => onMessage(f.other)}>Message</button>
           <button className="link" onClick={() => confirm(`Remove ${f.other.username}?`) && call('remove_friendship', { friendship: f.id })}>Remove</button>
         </>
-      ), online.has(f.other.id)))}
+      ), online.get(f.other.id) ?? 'offline'))}
     </div>
   )
 }

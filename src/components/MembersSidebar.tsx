@@ -1,13 +1,13 @@
 import { supabase } from '../lib/supabase'
 import { attempt, check } from '../lib/util'
 import type { Member } from '../hooks/useData'
-import type { Profile, Server } from '../lib/types'
+import type { Profile, Server, Shown } from '../lib/types'
 import { Avatar } from './ui'
 
 interface Props {
   server: Server
   members: Member[]
-  online: Set<string>
+  online: Map<string, Shown>
   userId: string
   onMessage: (user: Profile) => void
   onProfile?: (userId: string) => void
@@ -28,7 +28,7 @@ export default function MembersSidebar({ server, members, online, userId, onMess
           <h3 className="heading">{g.label} — {g.list.length}</h3>
           {g.list.map((m) => (
             <div key={m.id} data-testid="member" className={`group flex items-center gap-2 rounded-md px-2 py-1 hover:bg-raised ${g.on ? '' : 'opacity-50'}`}>
-              <button className="cursor-pointer" aria-label={`View ${m.username}'s profile`} onClick={() => onProfile?.(m.id)}><Avatar user={m} online={g.on} speaking={!!speaking?.[m.id]} /></button>
+              <button className="cursor-pointer" aria-label={`View ${m.username}'s profile`} onClick={() => onProfile?.(m.id)}><Avatar user={m} status={online.get(m.id) ?? 'offline'} speaking={!!speaking?.[m.id]} /></button>
               <div className="min-w-0 flex-1">
                 <div className="cursor-pointer truncate text-sm hover:underline" onClick={() => onProfile?.(m.id)}>{m.username}{m.owner && <span title="Owner"> 👑</span>}</div>
                 {m.id !== userId && (

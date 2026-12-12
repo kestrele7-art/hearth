@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { supabase } from '../lib/supabase'
 import { USERNAME_RE, attempt, check, errorText, resizeAvatar, resizeCover, serverArtUrl } from '../lib/util'
 import type { Channel, Profile, Server } from '../lib/types'
+import { playMessageSound, setSoundEnabled, soundEnabled } from '../lib/sound'
 import { Avatar, Modal } from './ui'
 
 /** A small form that shows errors and disables its button while working. */
@@ -178,6 +179,7 @@ export function SettingsDialog({ profile, onClose, onSaved }: { profile: Profile
   const [username, setUsername] = useState(profile.username)
   const [password, setPassword] = useState('')
   const [note, setNote] = useState('')
+  const [sound, setSound] = useState(soundEnabled())
 
   const upload = (file: File | undefined) =>
     file &&
@@ -227,6 +229,14 @@ export function SettingsDialog({ profile, onClose, onSaved }: { profile: Profile
           <input id="new-password" className="input" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
           {note && <p className="text-sm text-emerald-400">{note}</p>}
         </ActionForm>
+        <div className="flex items-center justify-between gap-3">
+          <label className="flex cursor-pointer items-center gap-2 text-sm">
+            <input type="checkbox" checked={sound} onChange={(e) => { setSound(e.target.checked); setSoundEnabled(e.target.checked); if (e.target.checked) playMessageSound(true) }} />
+            Message sound
+          </label>
+          <button className="link" disabled={!sound} onClick={() => playMessageSound(true)}>Test sound</button>
+        </div>
+        <p className="-mt-3 text-xs text-muted">Turn a single server's sound off with the 🔔 button at the top of that server. Do Not Disturb silences everything.</p>
         <button className="btn-ghost w-full" onClick={() => void supabase.auth.signOut()}>Log out</button>
       </div>
     </Modal>

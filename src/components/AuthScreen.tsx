@@ -49,7 +49,7 @@ export default function AuthScreen() {
       <form onSubmit={submit} className="w-full max-w-sm space-y-4 rounded-xl bg-main p-6 shadow-2xl">
         <div className="text-center">
           <img src="/favicon.svg" alt="" className="mx-auto mb-2 h-12 w-12" />
-          <h1 className="text-2xl font-bold">Hearth</h1>
+          <h1 className="text-2xl font-bold">Cheeto muncher</h1>
           <p className="text-sm text-muted">{registering ? 'Create your account' : 'Welcome back'}</p>
         </div>
         <label className="block">

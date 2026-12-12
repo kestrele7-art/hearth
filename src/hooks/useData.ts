@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { check, errorText } from '../lib/util'
-import type { Channel, Conversation, Friendship, Profile, Server, VoiceParticipant } from '../lib/types'
+import type { Channel, Conversation, Friendship, Profile, Server, Shown, Status, VoiceParticipant } from '../lib/types'
 import { useLive } from './useLive'
 
 const PROFILE = 'id, username, avatar_path, equipped_decoration'
@@ -122,22 +122,91 @@ export function useServerData(server: Server | null, onServerChanged: () => void
   return { channels, members, voice }
 }
 
-/** Sends "I'm online" every 30s and returns the ids of people you know who are online. */
-export function useOnline(userId: string) {
-  const [online, setOnline] = useState<Set<string>>(new Set([userId]))
+const IDLE_AFTER = 5 * 60_000
+
+/**
+ * Sends "I'm here" every 30s (saying Idle after 5 quiet minutes) and returns who is online
+ * and with which status. Also holds YOUR chosen status (Online / Idle / Do Not Disturb / Invisible).
+ */
+export function usePresence(userId: string) {
+  const [online, setOnline] = useState<Map<string, Shown>>(new Map())
+  const [mine, setMine] = useState<Status>('online')
+  const lastActive = useRef(Date.now())
+  const idle = useRef(false)
+  const tickRef = useRef<() => Promise<void>>(async () => {})
+
   useEffect(() => {
     let stopped = false
+    // Your saved choice (kept on the server, so it follows you between devices).
+    void supabase.from('user_status').select('status').eq('user_id', userId).maybeSingle().then(({ data }) => {
+      if (!stopped && data) setMine(data.status as Status)
+    })
     const tick = async () => {
-      await supabase.rpc('heartbeat')
-      const { data, error } = await supabase.rpc('online_user_ids')
-      if (!stopped && !error) setOnline(new Set([userId, ...(data as string[])]))
+      idle.current = Date.now() - lastActive.current > IDLE_AFTER
+      await supabase.rpc('heartbeat', { is_idle: idle.current })
+      const { data, error } = await supabase.rpc('online_statuses')
+      if (stopped || error) return
+      const map = new Map<string, Shown>()
+      for (const r of data as { user_id: string; status: Shown }[]) map.set(r.user_id, r.status)
+      setOnline(map)
     }
+    tickRef.current = tick
+    // Any movement counts as being here. Coming back from idle updates right away.
+    const active = () => {
+      lastActive.current = Date.now()
+      if (idle.current) void tick()
+    }
+    const events = ['pointerdown', 'pointermove', 'keydown', 'touchstart', 'wheel'] as const
+    events.forEach((e) => window.addEventListener(e, active, { passive: true }))
     void tick()
     const timer = setInterval(tick, 30_000)
     return () => {
       stopped = true
       clearInterval(timer)
+      events.forEach((e) => window.removeEventListener(e, active))
     }
   }, [userId])
-  return online
+
+  const setStatus = async (status: Status) => {
+    const before = mine
+    setMine(status)
+    const { error } = await supabase.rpc('set_status', { new_status: status })
+    if (error) {
+      setMine(before)
+      throw new Error(error.message)
+    }
+    await tickRef.current()
+  }
+
+  // What YOU see next to your own name.
+  const myShown: Shown | 'invisible' = mine === 'invisible' ? 'invisible' : online.get(userId) ?? (mine === 'idle' || mine === 'dnd' ? mine : 'online')
+  return { online, mine, myShown, setStatus }
+}
+
+/** Servers whose notification sound you turned off. Saved on the server, so it follows you. */
+export function useMutedServers(userId: string) {
+  const [muted, setMuted] = useState<Set<string>>(new Set())
+  useEffect(() => {
+    let stopped = false
+    void supabase.from('muted_servers').select('server_id').eq('user_id', userId).then(({ data }) => {
+      if (!stopped && data) setMuted(new Set(data.map((r) => r.server_id as string)))
+    })
+    return () => {
+      stopped = true
+    }
+  }, [userId])
+
+  const setServerMuted = async (serverId: string, mute: boolean) => {
+    const res = mute
+      ? await supabase.from('muted_servers').upsert({ user_id: userId, server_id: serverId })
+      : await supabase.from('muted_servers').delete().eq('user_id', userId).eq('server_id', serverId)
+    if (res.error) throw new Error(res.error.message)
+    setMuted((old) => {
+      const next = new Set(old)
+      if (mute) next.add(serverId)
+      else next.delete(serverId)
+      return next
+    })
+  }
+  return { muted, setServerMuted }
 }

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { attempt, check } from '../lib/util'
-import { DECORATIONS, EFFECTS, FRAMES, Frame, ProfileEffect, hasDefinition, type CosmeticKind } from '../lib/cosmetics'
+import { DECORATIONS, EFFECTS, FRAMES, hasDefinition, registerCommunityItems, type CommunityDef, type CosmeticKind } from '../lib/cosmetics'
 import type { FullProfile, Profile, ShopItem } from '../lib/types'
-import { Avatar } from './ui'
+import ItemPreview from './ItemPreview'
+import CommunityTab from './CommunityShop'
 
 const TABS: { kind: CosmeticKind; label: string; blurb: string }[] = [
   { kind: 'decoration', label: 'Avatar Decorations', blurb: 'Dress up your profile picture everywhere it appears.' },
@@ -19,7 +20,7 @@ export default function ShopView({ userId, me, credits, onCredits, onProfileChan
   onCredits: (n: number) => void
   onProfileChanged: () => void
 }) {
-  const [tab, setTab] = useState<CosmeticKind>('decoration')
+  const [tab, setTab] = useState<CosmeticKind | 'community'>('decoration')
   const [items, setItems] = useState<ShopItem[]>([])
   const [owned, setOwned] = useState<Set<string>>(new Set())
   const [equipped, setEquipped] = useState<Record<CosmeticKind, string | null>>({ decoration: null, effect: null, frame: null })
@@ -28,14 +29,20 @@ export default function ShopView({ userId, me, credits, onCredits, onProfileChan
 
   const load = useCallback(async () => {
     const [shop, mine, prof] = await Promise.all([
-      supabase.from('shop_items').select('id, kind, name, price').eq('active', true).order('price'),
+      supabase.from('shop_items').select('id, kind, name, price, creator_id, visibility, config, active, created_at, creator:profiles!shop_items_creator_id_fkey(username)').order('price'),
       supabase.from('user_items').select('item_id').eq('user_id', userId),
       supabase.from('profiles').select('equipped_decoration, equipped_effect, equipped_frame').eq('id', userId).single(),
     ])
     const err = shop.error ?? mine.error ?? prof.error
     if (err) return setLoadError(err.message)
-    setItems((shop.data as ShopItem[]).filter((i) => hasDefinition(i.kind, i.id)))
-    setOwned(new Set((mine.data ?? []).map((r) => r.item_id as string)))
+    const own = new Set((mine.data ?? []).map((r) => r.item_id as string))
+    const all = shop.data as unknown as ShopItem[]
+    // Official items need a drawing in cosmetics.tsx. Community items carry their own recipe.
+    // Removed community items only show up for people who already own them.
+    const list = all.filter((i) => (i.creator_id ? i.active || own.has(i.id) : i.active && hasDefinition(i.kind, i.id)))
+    registerCommunityItems(list.filter((i) => i.creator_id && i.config).map((i) => ({ id: i.id, kind: i.kind, name: i.name, config: i.config! }) satisfies CommunityDef))
+    setItems(list)
+    setOwned(own)
     const p = prof.data as Pick<FullProfile, 'equipped_decoration' | 'equipped_effect' | 'equipped_frame'>
     setEquipped({ decoration: p.equipped_decoration ?? null, effect: p.equipped_effect, frame: p.equipped_frame })
     setLoadError('')
@@ -69,8 +76,8 @@ export default function ShopView({ userId, me, credits, onCredits, onProfileChan
       }
     })
 
-  const current = TABS.find((t) => t.kind === tab)!
-  const shown = items.filter((i) => i.kind === tab)
+  const current = tab === 'community' ? { blurb: '' } : TABS.find((t) => t.kind === tab)!
+  const shown = tab === 'community' ? [] : items.filter((i) => !i.creator_id && i.kind === tab)
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-4">
@@ -86,10 +93,17 @@ export default function ShopView({ userId, me, credits, onCredits, onProfileChan
         {TABS.map((t) => (
           <button key={t.kind} role="tab" aria-selected={tab === t.kind} onClick={() => setTab(t.kind)} className={tab === t.kind ? 'btn' : 'btn-ghost'}>{t.label}</button>
         ))}
+        <button role="tab" aria-selected={tab === 'community'} onClick={() => setTab('community')} className={tab === 'community' ? 'btn' : 'btn-ghost'}>🧑‍🎨 Community Shop</button>
       </div>
-      <p className="mb-3 text-sm text-muted">{current.blurb}</p>
-      {loadError && <p role="alert" className="mb-3 text-sm text-red-400">Could not load the shop: {loadError}. Did you run migration-003 in Supabase?</p>}
+      {tab !== 'community' && <p className="mb-3 text-sm text-muted">{current.blurb}</p>}
+      {loadError && <p role="alert" className="mb-3 text-sm text-red-400">Could not load the shop: {loadError}. Did you run migration-003 and migration-004 in Supabase?</p>}
 
+      {tab === 'community' ? (
+        <CommunityTab
+          items={items.filter((i) => i.creator_id)} userId={userId} me={me} credits={credits} owned={owned} equipped={equipped}
+          busy={busy} onBuy={(i) => void buy(i)} onEquip={(k, id) => void equip(k, id)} onChanged={load}
+        />
+      ) : (
       <div className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-3">
         {equipped[tab] && (
           <button className="flex min-h-40 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line p-3 text-sm text-muted hover:bg-raised" disabled={busy !== null} onClick={() => void equip(tab, null)}>
@@ -104,7 +118,7 @@ export default function ShopView({ userId, me, credits, onCredits, onProfileChan
           return (
             <div key={item.id} data-testid="shop-item" className={`flex flex-col overflow-hidden rounded-xl bg-side ${on ? 'ring-2 ring-accent' : ''}`}>
               <div className="relative flex h-32 items-center justify-center overflow-hidden bg-rail">
-                <Preview item={item} me={me} />
+                <ItemPreview kind={item.kind} id={item.id} me={me} />
               </div>
               <div className="flex flex-1 flex-col gap-2 p-3">
                 <div className="text-sm font-semibold">{item.name}</div>
@@ -122,27 +136,9 @@ export default function ShopView({ userId, me, credits, onCredits, onProfileChan
           )
         })}
       </div>
-      {!loadError && shown.length === 0 && <p className="py-8 text-center text-sm text-muted">Nothing here yet.</p>}
+      )}
+      {tab !== 'community' && !loadError && shown.length === 0 && <p className="py-8 text-center text-sm text-muted">Nothing here yet.</p>}
     </div>
-  )
-}
-
-/** Shows what an item looks like, using your own profile picture. */
-function Preview({ item, me }: { item: ShopItem; me: Profile | null }) {
-  if (item.kind === 'decoration') return <Avatar user={me} size={64} decoration={item.id} />
-  if (item.kind === 'effect') {
-    return (
-      <>
-        <div className="absolute inset-0 bg-gradient-to-b from-accent/40 to-accent2/20" />
-        <ProfileEffect id={item.id} />
-        <Avatar user={me} size={44} decoration={null} />
-      </>
-    )
-  }
-  return (
-    <Frame id={item.id} className="w-24">
-      <div className="flex h-20 items-center justify-center rounded-[13px] bg-side"><Avatar user={me} size={36} decoration={null} /></div>
-    </Frame>
   )
 }
 

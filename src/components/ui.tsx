@@ -1,11 +1,24 @@
 import type { ReactNode } from 'react'
 import { avatarUrl } from '../lib/util'
-import { DECORATIONS } from '../lib/cosmetics'
-import type { Profile } from '../lib/types'
+import { drawDecoration, useCosmetic } from '../lib/cosmetics'
+import type { Profile, Shown } from '../lib/types'
+
+export const STATUS_LABEL: Record<Shown | 'invisible', string> = { online: 'Online', idle: 'Idle', dnd: 'Do Not Disturb', offline: 'Offline', invisible: 'Invisible' }
+const DOT: Record<Shown | 'invisible', string> = { online: 'bg-emerald-500', idle: 'bg-amber-400', dnd: 'bg-red-500', offline: 'bg-zinc-500', invisible: 'bg-zinc-500' }
+
+/** The little colored dot: green online, yellow idle, red (with a bar) do not disturb, grey offline. */
+export function StatusDot({ status, className = '' }: { status: Shown | 'invisible'; className?: string }) {
+  return (
+    <span title={STATUS_LABEL[status]} className={`flex h-3 w-3 items-center justify-center rounded-full border-2 border-side ${DOT[status]} ${className}`}>
+      {status === 'dnd' && <span className="h-[2px] w-1.5 rounded-full bg-side" />}
+    </span>
+  )
+}
 
 /** `speaking` draws the orange ring around the picture, like Discord. */
-export function Avatar({ user, size = 32, online, speaking, decoration }: { user: Profile | null | undefined; size?: number; online?: boolean; speaking?: boolean; decoration?: string | null }) {
+export function Avatar({ user, size = 32, status, speaking, decoration }: { user: Profile | null | undefined; size?: number; status?: Shown | 'invisible'; speaking?: boolean; decoration?: string | null }) {
   const deco = decoration === undefined ? user?.equipped_decoration : decoration
+  useCosmetic(deco) // loads community-made decorations
   const url = avatarUrl(user?.avatar_path ?? null)
   return (
     <span
@@ -26,10 +39,8 @@ export function Avatar({ user, size = 32, online, speaking, decoration }: { user
           {(user?.username ?? '?')[0].toUpperCase()}
         </span>
       )}
-      {deco && DECORATIONS[deco]?.draw(size)}
-      {online !== undefined && (
-        <span title={online ? 'Online' : 'Offline'} className={`absolute -right-0.5 -bottom-0.5 h-3 w-3 rounded-full border-2 border-side ${online ? 'bg-emerald-500' : 'bg-zinc-500'}`} />
-      )}
+      {drawDecoration(deco, size)}
+      {status !== undefined && <StatusDot status={status} className="absolute -right-0.5 -bottom-0.5" />}
     </span>
   )
 }
