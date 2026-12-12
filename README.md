@@ -9,7 +9,7 @@ Website buttons sometimes get renamed; if one differs, look for the closest matc
 ## Step 1: Set up Supabase (database and logins)
 
 1. Sign in at supabase.com, click **New project**, pick a name, a database password (save it) and a region near you.
-2. Open **SQL Editor** > **New query**. Open `supabase/schema.sql`, copy ALL of it, paste, and click **Run**.
+2. Open **SQL Editor** > **New query**. Open `supabase/schema.sql`, copy ALL of it, paste, and click **Run**. 
 3. The result shows **your_site_code**. Save it. Friends need it to register, which keeps strangers out.
 4. Go to **Authentication** > **Sign In / Providers** > **Email**, turn **Confirm email** OFF, and save.
    (Supabase's built-in email sender does not deliver to your friends.)
