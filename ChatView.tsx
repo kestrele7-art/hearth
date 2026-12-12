@@ -1,0 +1,263 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
+import { supabase } from '../lib/supabase'
+import { CHAT_IMAGE_TYPES, MAX_MESSAGE, attempt, check, errorText, formatTime, prepareChatImage } from '../lib/util'
+import { useLive } from '../hooks/useLive'
+import type { Message } from '../lib/types'
+import { Avatar } from './ui'
+import ChatImage from './ChatImage'
+
+const PAGE = 50
+
+/** Where a conversation's messages live: a server channel or a direct message. */
+export interface ChatSource {
+  table: 'messages' | 'direct_messages'
+  column: 'channel_id' | 'conversation_id'
+  id: string
+  topic: string
+  event: 'message' | 'dm'
+}
+
+const select = (s: ChatSource) =>
+  `id, author_id, content, image_path, created_at, edited_at, author:profiles!${s.table}_author_id_fkey(id, username, avatar_path, equipped_decoration)`
+
+const byTime = (a: Message, b: Message) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)
+
+function merge(list: Message[], incoming: Message[]) {
+  const map = new Map(list.map((m) => [m.id, m]))
+  incoming.forEach((m) => map.set(m.id, m))
+  return [...map.values()].sort(byTime)
+}
+
+export default function ChatView({ source, userId, title, onProfile }: { source: ChatSource; userId: string; title: string; onProfile?: (userId: string) => void }) {
+  const [messages, setMessages] = useState<Message[]>([])
+  const [hasOlder, setHasOlder] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [draft, setDraft] = useState('')
+  const [sending, setSending] = useState(false)
+  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null)
+  const [pending, setPending] = useState<{ file: File; preview: string } | null>(null)
+  const scroller = useRef<HTMLDivElement>(null)
+  const stickToBottom = useRef(true)
+  const fileInput = useRef<HTMLInputElement>(null)
+
+  const query = useCallback(
+    () => supabase.from(source.table).select(select(source)).eq(source.column, source.id),
+    [source.table, source.column, source.id],
+  )
+
+  const loadLatest = useCallback(async () => {
+    const res = await query().order('created_at', { ascending: false }).limit(PAGE)
+    if (res.error) setError(res.error.message)
+    else {
+      const rows = (res.data as unknown as Message[]).reverse()
+      // Replace what we have for this time range (also removes deleted messages).
+      setMessages((old) => merge(rows.length === PAGE ? old.filter((m) => m.created_at < rows[0].created_at) : [], rows))
+      setHasOlder((h) => h || rows.length === PAGE)
+      setError('')
+    }
+    setLoading(false)
+  }, [query])
+
+  useEffect(() => {
+    void loadLatest()
+  }, [loadLatest])
+
+  useLive(source.topic, ({ event, payload }) => {
+    if (event === 'resync') return void loadLatest()
+    if (event !== source.event || payload[source.column] !== source.id) return
+    if (payload.op === 'DELETE') return setMessages((old) => old.filter((m) => m.id !== payload.id))
+    void query().eq('id', payload.id).maybeSingle().then(({ data }) => {
+      if (data) setMessages((old) => merge(old, [data as unknown as Message]))
+    })
+  })
+
+  const loadOlder = async () => {
+    stickToBottom.current = false
+    await attempt(async () => {
+      const rows = check(await query().lt('created_at', messages[0].created_at).order('created_at', { ascending: false }).limit(PAGE)) as unknown as Message[]
+      setMessages((old) => merge(old, rows))
+      setHasOlder(rows.length === PAGE)
+    })
+  }
+
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (el && stickToBottom.current) el.scrollTop = el.scrollHeight
+  }, [messages])
+
+  // Keep the newest message in view when a picture finishes loading and makes the page taller.
+  const keepBottom = () => {
+    const el = scroller.current
+    if (el && stickToBottom.current) el.scrollTop = el.scrollHeight
+  }
+
+  const pickImage = (file: File | undefined) => {
+    if (!file) return
+    if (!CHAT_IMAGE_TYPES.includes(file.type)) return setError('Use a PNG, JPG, WebP or GIF image.')
+    if (file.size > 25 * 1024 * 1024) return setError('That image is too big (25 MB max).')
+    setError('')
+    setPending((old) => {
+      if (old) URL.revokeObjectURL(old.preview)
+      return { file, preview: URL.createObjectURL(file) }
+    })
+  }
+  const clearPending = () =>
+    setPending((old) => {
+      if (old) URL.revokeObjectURL(old.preview)
+      return null
+    })
+
+  const onPaste = (e: ClipboardEvent) => {
+    const file = [...e.clipboardData.files].find((f) => f.type.startsWith('image/'))
+    if (file) {
+      e.preventDefault()
+      pickImage(file)
+    }
+  }
+  const onDrop = (e: DragEvent) => {
+    const file = [...e.dataTransfer.files].find((f) => f.type.startsWith('image/'))
+    if (file) {
+      e.preventDefault()
+      pickImage(file)
+    }
+  }
+
+  const send = async () => {
+    const content = draft.trim()
+    if ((!content && !pending) || sending) return
+    if (content.length > MAX_MESSAGE) return setError(`Messages can be at most ${MAX_MESSAGE} characters.`)
+    setSending(true)
+    setError('')
+    let uploaded: string | null = null
+    try {
+      if (pending) {
+        const img = await prepareChatImage(pending.file)
+        const path = `${source.id}/${crypto.randomUUID()}.${img.ext}`
+        const up = await supabase.storage.from('chat-images').upload(path, img.blob, { contentType: img.type })
+        if (up.error) throw new Error(up.error.message)
+        uploaded = path
+      }
+      const row = check(
+        await supabase
+          .from(source.table)
+          .insert({ [source.column]: source.id, content, ...(uploaded ? { image_path: uploaded } : {}) })
+          .select(select(source))
+          .single(),
+      )
+      stickToBottom.current = true
+      setMessages((old) => merge(old, [row as unknown as Message]))
+      setDraft('')
+      clearPending()
+    } catch (e) {
+      // Don't leave an orphaned file behind if the message itself failed.
+      if (uploaded) void supabase.storage.from('chat-images').remove([uploaded])
+      setError(errorText(e))
+    }
+    setSending(false)
+  }
+
+  const saveEdit = async () => {
+    if (!editing) return
+    const content = editing.text.trim()
+    const hasImage = !!messages.find((m) => m.id === editing.id)?.image_path
+    if ((!content && !hasImage) || content.length > MAX_MESSAGE) return
+    const ok = await attempt(async () => {
+      const row = check(await supabase.from(source.table).update({ content }).eq('id', editing.id).select(select(source)).single())
+      setMessages((old) => merge(old, [row as unknown as Message]))
+    })
+    if (ok) setEditing(null)
+  }
+
+  const remove = (id: string) =>
+    confirm('Delete this message?') &&
+    attempt(async () => {
+      const imagePath = messages.find((m) => m.id === id)?.image_path
+      check(await supabase.from(source.table).delete().eq('id', id))
+      if (imagePath) void supabase.storage.from('chat-images').remove([imagePath])
+      setMessages((old) => old.filter((m) => m.id !== id))
+    })
+
+  // Enter sends, Shift+Enter makes a new line.
+  const onEnter = (action: () => void) => (e: KeyboardEvent) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault()
+      action()
+    }
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" onDragOver={(e) => e.dataTransfer.types.includes('Files') && e.preventDefault()} onDrop={onDrop}>
+      <div
+        ref={scroller}
+        className="min-h-0 flex-1 overflow-y-auto px-4 py-3"
+        onScroll={(e) => {
+          const el = e.currentTarget
+          stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+        }}
+      >
+        {hasOlder && <button className="link mb-3 block w-full" onClick={loadOlder}>Load older messages</button>}
+        {!loading && messages.length === 0 && <p className="py-8 text-center text-sm text-muted">No messages yet. Say hello to {title}!</p>}
+        {messages.map((m) => (
+          <div key={m.id} data-testid="message" className="group flex gap-3 rounded-md px-1 py-1.5 hover:bg-raised/40">
+            <button className="h-9 shrink-0 cursor-pointer self-start" aria-label="View profile" onClick={() => onProfile?.(m.author_id)}><Avatar user={m.author} size={36} /></button>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <span className="cursor-pointer text-sm font-semibold hover:underline" onClick={() => onProfile?.(m.author_id)}>{m.author?.username ?? 'Unknown'}</span>
+                <span className="text-xs text-muted">{formatTime(m.created_at)}</span>
+                {m.author_id === userId && editing?.id !== m.id && (
+                  <span className="ml-auto flex gap-2 md:invisible md:group-hover:visible md:group-focus-within:visible">
+                    <button className="link" onClick={() => setEditing({ id: m.id, text: m.content })}>Edit</button>
+                    <button className="link" onClick={() => void remove(m.id)}>Delete</button>
+                  </span>
+                )}
+              </div>
+              {editing?.id === m.id ? (
+                <div>
+                  <textarea
+                    className="input" rows={2} autoFocus aria-label="Edit message" maxLength={MAX_MESSAGE} value={editing.text}
+                    onChange={(e) => setEditing({ id: m.id, text: e.target.value })}
+                    onKeyDown={(e) => (e.key === 'Escape' ? setEditing(null) : onEnter(() => void saveEdit())(e))}
+                  />
+                  <button className="link mr-3" onClick={() => void saveEdit()}>Save</button>
+                  <button className="link" onClick={() => setEditing(null)}>Cancel</button>
+                </div>
+              ) : (
+                (m.content || m.edited_at) && (
+                  <p className="text-sm break-words whitespace-pre-wrap">
+                    {m.content}
+                    {m.edited_at && <span className="ml-1 text-xs text-muted">(edited)</span>}
+                  </p>
+                )
+              )}
+              {m.image_path && <ChatImage path={m.image_path} onLoad={keepBottom} />}
+            </div>
+          </div>
+        ))}
+      </div>
+      {error && <p role="alert" className="px-4 pb-1 text-sm text-red-400">{error}</p>}
+      {pending && (
+        <div className="mx-3 mb-1 flex items-center gap-3 rounded-md bg-raised p-2">
+          <img src={pending.preview} alt="Image to send" className="h-16 w-16 rounded object-cover" />
+          <span className="min-w-0 flex-1 truncate text-xs text-muted">{pending.file.name || 'Pasted image'}</span>
+          <button className="link" onClick={clearPending}>Remove</button>
+        </div>
+      )}
+      <div className="flex items-end gap-2 p-3 pt-1">
+        <input
+          ref={fileInput} type="file" accept={CHAT_IMAGE_TYPES.join(',')} className="hidden" aria-label="Attach image"
+          onChange={(e) => {
+            pickImage(e.target.files?.[0])
+            e.target.value = '' // lets you pick the same file again
+          }}
+        />
+        <button className="btn-ghost" title="Attach an image (or paste / drag one in)" aria-label="Attach image" onClick={() => fileInput.current?.click()}>📎</button>
+        <textarea
+          className="input max-h-40 resize-none bg-raised" rows={1} maxLength={MAX_MESSAGE} aria-label="Message"
+          placeholder={`Message ${title}`} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={onEnter(() => void send())} onPaste={onPaste}
+        />
+        <button className="btn" disabled={(!draft.trim() && !pending) || sending} onClick={() => void send()}>Send</button>
+      </div>
+    </div>
+  )
+}

@@ -15,6 +15,12 @@ Your WHOLE project with everything from before, plus:
   change that later, or remove it from the shop. Everyone, creator included, pays Soup
   credits to use an item. Removed items stay with people who already bought them.
 
+- Screen sharing in voice calls: press "🖥️ Share screen" in the call bar, then pick your
+  whole screen, a single window (like Minecraft) or a browser tab. Everyone in the call
+  sees it on top of their screen (Bigger / Fullscreen / Hide / stream sound on-off).
+  Pick a quality first: 720p 30fps (light), 1080p 30fps, or 1080p 60fps (games).
+  No new SQL is needed for this.
+
 ## 1. Supabase (SQL Editor)
 Run `supabase/migration-004-status-mute-community.sql` ONCE (after 002 and 003, which you already ran).
 The "destructive operations" warning is harmless. Do the SQL first.

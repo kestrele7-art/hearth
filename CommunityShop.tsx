@@ -1,0 +1,247 @@
+import { useState } from 'react'
+import { supabase } from '../lib/supabase'
+import { attempt, check, errorText } from '../lib/util'
+import { ANIMS, MODES, type CosmeticKind } from '../lib/cosmetics'
+import type { ItemConfig, Profile, ShopItem, Visibility } from '../lib/types'
+import { Modal } from './ui'
+import ItemPreview from './ItemPreview'
+
+export const VISIBILITY: { value: Visibility; label: string; hint: string }[] = [
+  { value: 'public', label: '🌍 Public', hint: 'Everyone can see it in the Community Shop.' },
+  { value: 'friends', label: '👥 Friends only', hint: 'Only your friends can see and buy it.' },
+  { value: 'private', label: '🔒 Private', hint: 'Only you can see it.' },
+]
+const KIND_LABEL: Record<CosmeticKind, string> = { decoration: 'Avatar Decoration', effect: 'Profile Effect', frame: 'Profile Frame' }
+
+interface Props {
+  items: ShopItem[]
+  userId: string
+  me: Profile | null
+  credits: number | null
+  owned: Set<string>
+  equipped: Record<CosmeticKind, string | null>
+  busy: string | null
+  onBuy: (item: ShopItem) => void
+  onEquip: (kind: CosmeticKind, id: string | null) => void
+  onChanged: () => Promise<void> | void
+}
+
+export default function CommunityTab({ items, userId, me, credits, owned, equipped, busy, onBuy, onEquip, onChanged }: Props) {
+  const [creating, setCreating] = useState(false)
+  const [filter, setFilter] = useState<CosmeticKind | 'all'>('all')
+  const [mineOnly, setMineOnly] = useState(false)
+
+  const shown = items
+    .filter((i) => (filter === 'all' || i.kind === filter) && (!mineOnly || i.creator_id === userId))
+    .sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
+
+  const setVisibility = (item: ShopItem, v: Visibility) =>
+    attempt(async () => {
+      check(await supabase.rpc('set_item_visibility', { item: item.id, new_visibility: v }))
+      await onChanged()
+    })
+
+  const remove = (item: ShopItem) =>
+    confirm(`Remove "${item.name}" from the shop? Nobody new can get it. People who already bought it keep it.`) &&
+    attempt(async () => {
+      check(await supabase.rpc('remove_community_item', { item: item.id }))
+      await onChanged()
+    })
+
+  return (
+    <>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <button className="btn" onClick={() => setCreating(true)}>➕ Create an item</button>
+        <select aria-label="Filter by type" className="input w-auto" value={filter} onChange={(e) => setFilter(e.target.value as CosmeticKind | 'all')}>
+          <option value="all">All types</option>
+          <option value="decoration">Avatar Decorations</option>
+          <option value="effect">Profile Effects</option>
+          <option value="frame">Profile Frames</option>
+        </select>
+        <label className="flex cursor-pointer items-center gap-1.5 text-sm text-muted">
+          <input type="checkbox" checked={mineOnly} onChange={(e) => setMineOnly(e.target.checked)} /> Only mine
+        </label>
+      </div>
+      <p className="mb-3 text-sm text-muted">Made by people here. Making an item is free. Using one costs Soup credits, the price its creator picked.</p>
+
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-3">
+        {shown.map((item) => {
+          const mineItem = item.creator_id === userId
+          const have = owned.has(item.id)
+          const on = equipped[item.kind] === item.id
+          const poor = credits !== null && credits < item.price
+          return (
+            <div key={item.id} data-testid="community-item" className={`flex flex-col overflow-hidden rounded-xl bg-side ${on ? 'ring-2 ring-accent' : ''}`}>
+              <div className="relative flex h-32 items-center justify-center overflow-hidden bg-rail">
+                <ItemPreview kind={item.kind} id={item.id} config={item.config} me={me} />
+              </div>
+              <div className="flex flex-1 flex-col gap-2 p-3">
+                <div>
+                  <div className="truncate text-sm font-semibold" title={item.name}>{item.name}</div>
+                  <div className="truncate text-xs text-muted">{KIND_LABEL[item.kind]} · by {mineItem ? 'you' : item.creator?.username ?? 'someone'}</div>
+                  {!item.active && <div className="text-xs text-amber-300">Removed from shop (you still own it)</div>}
+                </div>
+                {have ? (
+                  <button className={on ? 'btn-ghost' : 'btn'} disabled={busy !== null} onClick={() => onEquip(item.kind, on ? null : item.id)}>
+                    {on ? 'Equipped ✓ (take off)' : 'Equip'}
+                  </button>
+                ) : (
+                  <button className="btn" disabled={busy !== null || poor} title={poor ? 'Not enough Soup credits yet' : undefined} onClick={() => onBuy(item)}>
+                    🍲 {item.price}
+                  </button>
+                )}
+                {mineItem && item.active && (
+                  <div className="space-y-1.5 border-t border-line pt-2">
+                    <select aria-label={`Privacy of ${item.name}`} className="input py-1" value={item.visibility ?? 'public'} onChange={(e) => void setVisibility(item, e.target.value as Visibility)}>
+                      {VISIBILITY.map((v) => <option key={v.value} value={v.value}>{v.label}</option>)}
+                    </select>
+                    <button className="link" onClick={() => void remove(item)}>🗑️ Remove from shop</button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+      {shown.length === 0 && (
+        <p className="py-8 text-center text-sm text-muted">{mineOnly ? "You haven't made anything yet." : 'Nothing here yet. Be the first to create something!'}</p>
+      )}
+
+      {creating && (
+        <CreateItemDialog
+          me={me}
+          onClose={() => setCreating(false)}
+          onDone={async () => {
+            setCreating(false)
+            await onChanged()
+          }}
+        />
+      )}
+    </>
+  )
+}
+
+const DEFAULT_COLORS = ['#ff4fd8', '#5b8cff', '#29f0ff']
+
+function CreateItemDialog({ me, onClose, onDone }: { me: Profile | null; onClose: () => void; onDone: () => void }) {
+  const [kind, setKind] = useState<CosmeticKind>('decoration')
+  const [name, setName] = useState('')
+  const [price, setPrice] = useState(50)
+  const [visibility, setVisibility] = useState<Visibility>('public')
+  const [colors, setColors] = useState<string[]>(DEFAULT_COLORS.slice(0, 2))
+  const [anim, setAnim] = useState('spin')
+  const [mode, setMode] = useState('twinkle')
+  const [emoji, setEmoji] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const changeKind = (k: CosmeticKind) => {
+    setKind(k)
+    setAnim(k === 'decoration' ? 'spin' : 'flow')
+    if (k === 'effect') setColors((c) => c.slice(0, 1))
+    else setColors((c) => (c.length < 2 ? DEFAULT_COLORS.slice(0, 2) : c))
+  }
+
+  const cleanEmoji = [...emoji.trim()].slice(0, 8).join('')
+  const config: ItemConfig =
+    kind === 'decoration' ? { colors, anim, ...(cleanEmoji ? { emoji: cleanEmoji } : {}) }
+    : kind === 'frame' ? { colors, anim }
+    : { colors: colors.slice(0, 1), mode, ...(cleanEmoji ? { emoji: cleanEmoji } : {}) }
+
+  const submit = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      check(await supabase.rpc('create_community_item', {
+        item_kind: kind, item_name: name.trim(), item_price: price, item_visibility: visibility, item_config: config,
+      }))
+      onDone()
+    } catch (e) {
+      setError(errorText(e))
+    }
+    setBusy(false)
+  }
+
+  const setColor = (i: number, v: string) => setColors((c) => c.map((x, j) => (j === i ? v : x)))
+  const maxColors = kind === 'effect' ? 1 : 4
+
+  return (
+    <Modal title="Create a community item" onClose={onClose}>
+      <div className="space-y-3">
+        <div className="relative flex h-32 items-center justify-center overflow-hidden rounded-xl bg-rail" aria-label="Preview">
+          <ItemPreview kind={kind} config={config} me={me} />
+        </div>
+        <p className="text-xs text-muted">Free to make. The preview uses your profile picture.</p>
+
+        <label className="block">
+          <span className="label">Type</span>
+          <select className="input" value={kind} onChange={(e) => changeKind(e.target.value as CosmeticKind)}>
+            <option value="decoration">Avatar Decoration (a ring around your picture)</option>
+            <option value="frame">Profile Frame (a border for your card)</option>
+            <option value="effect">Profile Effect (animated particles)</option>
+          </select>
+        </label>
+
+        <label className="block">
+          <span className="label">Name</span>
+          <input className="input" maxLength={30} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Cheesy Glow" />
+        </label>
+
+        <div>
+          <span className="label">{kind === 'effect' ? 'Color' : 'Colors'}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            {colors.map((c, i) => (
+              <span key={i} className="flex items-center gap-1">
+                <input type="color" aria-label={`Color ${i + 1}`} className="h-9 w-11 cursor-pointer rounded border border-line bg-rail" value={c} onChange={(e) => setColor(i, e.target.value)} />
+                {colors.length > 1 && kind !== 'effect' && <button className="link" aria-label={`Remove color ${i + 1}`} onClick={() => setColors((x) => x.filter((_, j) => j !== i))}>✕</button>}
+              </span>
+            ))}
+            {colors.length < maxColors && (
+              <button className="btn-ghost" onClick={() => setColors((c) => [...c, DEFAULT_COLORS[c.length % 3]])}>+ Color</button>
+            )}
+          </div>
+        </div>
+
+        {kind === 'effect' ? (
+          <label className="block">
+            <span className="label">Movement</span>
+            <select className="input" value={mode} onChange={(e) => setMode(e.target.value)}>
+              {MODES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </label>
+        ) : (
+          <label className="block">
+            <span className="label">Animation</span>
+            <select className="input" value={anim} onChange={(e) => setAnim(e.target.value)}>
+              {ANIMS[kind].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </label>
+        )}
+
+        {kind !== 'frame' && (
+          <label className="block">
+            <span className="label">{kind === 'decoration' ? 'Corner badge (optional emoji)' : 'Particle emoji (optional, otherwise dots)'}</span>
+            <input className="input" value={emoji} onChange={(e) => setEmoji(e.target.value)} placeholder="🧀" />
+          </label>
+        )}
+
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block">
+            <span className="label">Price (🍲 0 to 500)</span>
+            <input className="input" type="number" min={0} max={500} value={price} onChange={(e) => setPrice(Math.max(0, Math.min(500, Math.floor(Number(e.target.value) || 0))))} />
+          </label>
+          <label className="block">
+            <span className="label">Who can see it</span>
+            <select className="input" value={visibility} onChange={(e) => setVisibility(e.target.value as Visibility)}>
+              {VISIBILITY.map((v) => <option key={v.value} value={v.value}>{v.label}</option>)}
+            </select>
+          </label>
+        </div>
+        <p className="text-xs text-muted">{VISIBILITY.find((v) => v.value === visibility)!.hint} You can change this or remove it later. You pay Soup credits to use your own item, too.</p>
+
+        {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+        <button className="btn w-full" disabled={busy || name.trim().length < 2} onClick={() => void submit()}>Publish to Community Shop</button>
+      </div>
+    </Modal>
+  )
+}
