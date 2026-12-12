@@ -16,10 +16,24 @@ export interface VoiceState {
   peers: Record<string, PeerState>
   error: string
   audioBlocked: boolean
+  /** user ids that are talking right now (only people in your call; includes you) */
+  speaking: Record<string, boolean>
 }
 
 const idle: VoiceState = {
-  channelId: null, serverId: null, status: 'idle', muted: false, peers: {}, error: '', audioBlocked: false,
+  channelId: null, serverId: null, status: 'idle', muted: false, peers: {}, error: '', audioBlocked: false, speaking: {},
+}
+
+// "Is this person talking?" is decided by loudness. Raise SPEAK_LEVEL if background noise
+// lights the ring up; lower it if quiet talkers are missed.
+const SPEAK_LEVEL = 0.015
+const SPEAK_HOLD_MS = 300 // keep the ring on briefly so it doesn't flicker between words
+
+interface Meter {
+  source: MediaStreamAudioSourceNode
+  analyser: AnalyserNode
+  samples: Float32Array<ArrayBuffer>
+  lastLoud: number
 }
 
 interface Peer {
@@ -60,6 +74,9 @@ export class VoiceEngine {
   private queue: Promise<unknown> = Promise.resolve()
   private early: any[] = [] // signals that arrive while we are still joining
   private generation = 0
+  private audioCtx: AudioContext | null = null
+  private meters = new Map<string, Meter>()
+  private meterTimer?: ReturnType<typeof setInterval>
 
   constructor(private onChange: (s: VoiceState) => void) {}
 
@@ -91,6 +108,7 @@ export class VoiceEngine {
     }
     if (cancelled()) return stream.getTracks().forEach((t) => t.stop())
     this.stream = stream
+    this.addMeter(userId, stream)
     stream.getAudioTracks()[0].onended = () => void this.fail('Your microphone was disconnected.')
 
     // Listen first, so no answer can slip past us.
@@ -165,6 +183,12 @@ export class VoiceEngine {
 
   private cleanup() {
     clearInterval(this.heartbeat)
+    clearInterval(this.meterTimer)
+    this.meterTimer = undefined
+    this.meters.forEach((m) => m.source.disconnect())
+    this.meters.clear()
+    void this.audioCtx?.close().catch(() => {})
+    this.audioCtx = null
     this.stopListening?.()
     this.stopListening = undefined
     for (const id of [...this.peers.keys()]) this.drop(id)
@@ -231,7 +255,9 @@ export class VoiceEngine {
     this.stream!.getTracks().forEach((t) => pc.addTrack(t, this.stream!))
     pc.onicecandidate = (e) => e.candidate && this.send(peer, { type: 'candidate', candidate: e.candidate.toJSON() })
     pc.ontrack = (e) => {
-      audio.srcObject = e.streams[0] ?? new MediaStream([e.track])
+      const stream = e.streams[0] ?? new MediaStream([e.track])
+      audio.srcObject = stream
+      this.addMeter(userId, stream)
       audio.play().catch((err) => {
         if (err.name === 'NotAllowedError') this.set({ audioBlocked: true })
       })
@@ -310,8 +336,54 @@ export class VoiceEngine {
     peer.pc.onicecandidate = peer.pc.ontrack = peer.pc.onconnectionstatechange = null
     peer.pc.close()
     peer.audio.srcObject = null
+    this.removeMeter(userId)
     const peers = { ...this.state.peers }
     delete peers[userId]
-    this.set({ peers })
+    const speaking = { ...this.state.speaking }
+    delete speaking[userId]
+    this.set({ peers, speaking })
+  }
+
+  // ----- Speaking detection (the orange ring) -----
+  // Every browser listens to the audio it already has (your mic and each friend's voice)
+  // and checks how loud it is. Nothing extra is sent over the network or stored.
+  private addMeter(id: string, stream: MediaStream) {
+    this.removeMeter(id)
+    if (stream.getAudioTracks().length === 0) return
+    try {
+      const ctx = (this.audioCtx ??= new AudioContext())
+      if (ctx.state === 'suspended') void ctx.resume().catch(() => {})
+      const source = ctx.createMediaStreamSource(stream)
+      const analyser = ctx.createAnalyser()
+      analyser.fftSize = 512
+      source.connect(analyser) // deliberately NOT connected to the speakers (the <audio> element plays it)
+      this.meters.set(id, { source, analyser, samples: new Float32Array(analyser.fftSize), lastLoud: -Infinity })
+      this.meterTimer ??= setInterval(() => this.measure(), 100)
+    } catch {
+      // No ring in this browser, but voice still works.
+    }
+  }
+
+  private removeMeter(id: string) {
+    const meter = this.meters.get(id)
+    if (!meter) return
+    meter.source.disconnect()
+    this.meters.delete(id)
+  }
+
+  private measure() {
+    const now = performance.now()
+    const next: Record<string, boolean> = {}
+    for (const [id, m] of this.meters) {
+      m.analyser.getFloatTimeDomainData(m.samples)
+      let sum = 0
+      for (const v of m.samples) sum += v * v
+      if (Math.sqrt(sum / m.samples.length) > SPEAK_LEVEL) m.lastLoud = now
+      const muted = id === this.userId && this.state.muted
+      if (!muted && now - m.lastLoud < SPEAK_HOLD_MS) next[id] = true
+    }
+    const before = this.state.speaking
+    const same = Object.keys(next).length === Object.keys(before).length && Object.keys(next).every((k) => before[k])
+    if (!same) this.set({ speaking: next })
   }
 }

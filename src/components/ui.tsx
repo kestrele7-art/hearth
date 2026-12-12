@@ -2,10 +2,21 @@ import type { ReactNode } from 'react'
 import { avatarUrl } from '../lib/util'
 import type { Profile } from '../lib/types'
 
-export function Avatar({ user, size = 32, online }: { user: Profile | null | undefined; size?: number; online?: boolean }) {
+/** `speaking` draws the orange ring around the picture, like Discord. */
+export function Avatar({ user, size = 32, online, speaking }: { user: Profile | null | undefined; size?: number; online?: boolean; speaking?: boolean }) {
   const url = avatarUrl(user?.avatar_path ?? null)
   return (
-    <span className="relative inline-block shrink-0" style={{ width: size, height: size }}>
+    <span
+      data-speaking={speaking ? 'true' : undefined}
+      className="relative inline-block shrink-0 rounded-full transition-[outline-color,box-shadow] duration-100"
+      style={{
+        width: size,
+        height: size,
+        outline: `2px solid ${speaking ? '#f97316' : 'transparent'}`,
+        outlineOffset: 2,
+        boxShadow: speaking ? '0 0 8px 1px rgba(249, 115, 22, 0.55)' : undefined,
+      }}
+    >
       {url ? (
         <img src={url} alt="" className="h-full w-full rounded-full object-cover" />
       ) : (

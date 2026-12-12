@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import { attempt, check } from '../lib/util'
+import { attempt, check, serverArtUrl } from '../lib/util'
 import { useMyData, useOnline, useServerData } from '../hooks/useData'
+import { useWallet } from '../hooks/useWallet'
 import { useVoice } from '../voice/useVoice'
 import type { Channel, Profile } from '../lib/types'
 import { Avatar } from './ui'
@@ -32,6 +33,7 @@ export default function Home({ userId }: { userId: string }) {
   const server = data.servers.data.find((s) => s.id === view.serverId) ?? null
   const serverData = useServerData(server, () => void data.servers.reload())
   const { state: voice, engine } = useVoice()
+  const wallet = useWallet(userId)
 
   const me = data.profile.data
   const channels = serverData.channels.data
@@ -103,18 +105,29 @@ export default function Home({ userId }: { userId: string }) {
           </button>
           <span className="h-px w-8 shrink-0 bg-line" />
           {data.servers.data.map((s) => (
-            <button key={s.id} title={s.name} aria-label={s.name} onClick={() => go({ serverId: s.id })} className={`h-12 w-12 shrink-0 cursor-pointer text-sm font-semibold uppercase transition-all ${view.serverId === s.id ? 'rounded-2xl bg-accent text-white' : 'rounded-3xl bg-side hover:rounded-2xl hover:bg-accent'}`}>
-              {s.name.split(/\s+/).map((w) => [...w][0]).slice(0, 2).join('')}
+            <button key={s.id} title={s.name} aria-label={s.name} onClick={() => go({ serverId: s.id })} className={`h-12 w-12 shrink-0 cursor-pointer overflow-hidden text-sm font-semibold uppercase transition-all ${view.serverId === s.id ? 'rounded-2xl bg-accent text-white' : 'rounded-3xl bg-side hover:rounded-2xl hover:bg-accent'}`}>
+              {s.icon_path ? <img src={serverArtUrl(s.icon_path)!} alt="" className="h-full w-full object-cover" /> : s.name.split(/\s+/).map((w) => [...w][0]).slice(0, 2).join('')}
             </button>
           ))}
           <button title="Create or join a server" aria-label="Add server" onClick={() => setDialog('add')} className="h-12 w-12 shrink-0 cursor-pointer rounded-3xl bg-side text-2xl text-emerald-400 hover:rounded-2xl">+</button>
         </nav>
 
         <aside className="flex w-60 flex-col bg-side">
-          <header className="flex h-12 shrink-0 items-center justify-between border-b border-line px-3">
-            <span className="truncate font-semibold">{server?.name ?? 'Direct messages'}</span>
-            {server && <button className="link" onClick={() => setDialog('server')}>{isOwner ? 'Settings' : 'Options'}</button>}
-          </header>
+          {server?.banner_path ? (
+            <header className="relative h-24 shrink-0 overflow-hidden border-b border-line">
+              <img src={serverArtUrl(server.banner_path)!} alt="" className="absolute inset-0 h-full w-full object-cover" />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/10 to-transparent" />
+              <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 px-3 py-2">
+                <span className="truncate font-semibold text-white">{server.name}</span>
+                <button className="cursor-pointer text-xs text-white/80 hover:text-white hover:underline" onClick={() => setDialog('server')}>{isOwner ? 'Settings' : 'Options'}</button>
+              </div>
+            </header>
+          ) : (
+            <header className="flex h-12 shrink-0 items-center justify-between border-b border-line px-3">
+              <span className="truncate font-semibold">{server?.name ?? 'Direct messages'}</span>
+              {server && <button className="link" onClick={() => setDialog('server')}>{isOwner ? 'Settings' : 'Options'}</button>}
+            </header>
+          )}
           <div className="min-h-0 flex-1 overflow-y-auto p-2">
             {server ? (
               <>
@@ -159,8 +172,13 @@ export default function Home({ userId }: { userId: string }) {
           </div>
           <VoiceBar voice={voice} engine={engine} channelName={voiceName.current} />
           <div className="flex items-center gap-2 bg-rail/70 p-2">
-            <Avatar user={me} online />
-            <span data-testid="my-name" className="min-w-0 flex-1 truncate text-sm font-semibold">{me?.username}</span>
+            <Avatar user={me} online speaking={!!voice.speaking[userId]} />
+            <div className="min-w-0 flex-1">
+              <div data-testid="my-name" className="truncate text-sm font-semibold">{me?.username}</div>
+              {wallet.credits !== null && (
+                <div data-testid="soup-credits" title="Soup credits: you earn 20 every day you log in" className="truncate text-xs text-amber-300">🍲 {wallet.credits.toLocaleString()}</div>
+              )}
+            </div>
             <button className="link" onClick={() => setDialog('settings')}>Settings</button>
             <button className="link" onClick={() => void signOut()}>Log out</button>
           </div>
@@ -190,8 +208,18 @@ export default function Home({ userId }: { userId: string }) {
 
       {server && (
         <div className={`fixed inset-y-0 right-0 z-30 transition-transform lg:static lg:translate-x-0 ${drawer === 'members' ? 'translate-x-0' : 'translate-x-full'}`}>
-          <MembersSidebar server={server} members={members} online={online} userId={userId} onMessage={openDm} />
+          <MembersSidebar server={server} members={members} online={online} userId={userId} onMessage={openDm} speaking={voice.serverId === server.id ? voice.speaking : undefined} />
         </div>
+      )}
+
+      {wallet.earned > 0 && (
+        <button
+          data-testid="soup-toast" onClick={wallet.dismiss}
+          className="fixed right-4 bottom-4 z-50 cursor-pointer rounded-xl border border-amber-400/40 bg-raised px-4 py-3 text-left text-sm shadow-2xl"
+        >
+          <span className="font-semibold text-amber-300">🍲 +{wallet.earned} Soup credits</span>
+          <span className="block text-xs text-muted">Daily login bonus. See you tomorrow!</span>
+        </button>
       )}
 
       {dialog === 'add' && (
@@ -201,7 +229,7 @@ export default function Home({ userId }: { userId: string }) {
         <ChannelDialog server={server} onClose={() => setDialog(null)} onDone={async (c) => { await serverData.channels.reload(); setDialog(null); if (c.type === 'text') go({ serverId: server.id, channelId: c.id }) }} />
       )}
       {dialog === 'server' && server && (
-        <ServerDialog server={server} isOwner={isOwner} onClose={() => { setDialog(null); void data.servers.reload() }} />
+        <ServerDialog server={server} isOwner={isOwner} onChanged={() => void data.servers.reload()} onClose={() => { setDialog(null); void data.servers.reload() }} />
       )}
       {dialog === 'settings' && me && (
         <SettingsDialog profile={me} onClose={() => setDialog(null)} onSaved={() => { void data.profile.reload(); void serverData.members.reload() }} />

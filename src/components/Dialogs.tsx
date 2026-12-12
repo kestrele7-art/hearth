@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { supabase } from '../lib/supabase'
-import { USERNAME_RE, attempt, check, errorText, resizeAvatar } from '../lib/util'
+import { USERNAME_RE, attempt, check, errorText, resizeAvatar, resizeCover, serverArtUrl } from '../lib/util'
 import type { Channel, Profile, Server } from '../lib/types'
 import { Avatar, Modal } from './ui'
 
@@ -72,10 +72,35 @@ export function ChannelDialog({ server, onClose, onDone }: { server: Server; onC
   )
 }
 
-export function ServerDialog({ server, isOwner, onClose }: { server: Server; isOwner: boolean; onClose: () => void }) {
+type ArtKind = 'icon' | 'banner'
+
+export function ServerDialog({ server, isOwner, onClose, onChanged }: { server: Server; isOwner: boolean; onClose: () => void; onChanged?: () => void }) {
   const [code, setCode] = useState('')
   const [name, setName] = useState(server.name)
   const [copied, setCopied] = useState(false)
+  const [art, setArt] = useState<Record<ArtKind, string | null>>({ icon: server.icon_path, banner: server.banner_path })
+
+  // Upload a new icon (square) or banner (wide), then delete the one it replaces.
+  const setArtwork = (kind: ArtKind, file: File | undefined) =>
+    file &&
+    attempt(async () => {
+      const blob = kind === 'icon' ? await resizeCover(file, 256, 256) : await resizeCover(file, 960, 320)
+      const path = `${server.id}/${kind}-${Date.now()}.webp`
+      const { error } = await supabase.storage.from('server-art').upload(path, blob, { contentType: 'image/webp' })
+      if (error) throw new Error(error.message)
+      check(await supabase.from('servers').update({ [`${kind}_path`]: path }).eq('id', server.id))
+      if (art[kind]) await supabase.storage.from('server-art').remove([art[kind]!])
+      setArt((a) => ({ ...a, [kind]: path }))
+      onChanged?.()
+    })
+
+  const removeArtwork = (kind: ArtKind) =>
+    attempt(async () => {
+      check(await supabase.from('servers').update({ [`${kind}_path`]: null }).eq('id', server.id))
+      if (art[kind]) await supabase.storage.from('server-art').remove([art[kind]!])
+      setArt((a) => ({ ...a, [kind]: null }))
+      onChanged?.()
+    })
 
   useEffect(() => {
     if (!isOwner) return
@@ -100,6 +125,28 @@ export function ServerDialog({ server, isOwner, onClose }: { server: Server; isO
   return (
     <Modal title="Server settings" onClose={onClose}>
       <div className="space-y-5">
+        <div className="space-y-3">
+          <div>
+            <span className="label">Server icon</span>
+            <div className="flex items-center gap-3">
+              <span className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-side text-sm font-semibold uppercase">
+                {art.icon ? <img src={serverArtUrl(art.icon)!} alt="Server icon" className="h-full w-full object-cover" /> : server.name.split(/\s+/).map((w) => [...w][0]).slice(0, 2).join('')}
+              </span>
+              <div className="min-w-0 flex-1">
+                <input type="file" aria-label="Upload server icon" accept="image/png,image/jpeg,image/webp" className="block w-full text-xs text-muted" onChange={(e) => { void setArtwork('icon', e.target.files?.[0]); e.target.value = '' }} />
+                {art.icon && <button className="link mt-1" onClick={() => void removeArtwork('icon')}>Remove icon</button>}
+              </div>
+            </div>
+          </div>
+          <div>
+            <span className="label">Server banner</span>
+            <div className="mb-2 aspect-[3/1] w-full overflow-hidden rounded-md bg-gradient-to-br from-accent to-accent2">
+              {art.banner && <img src={serverArtUrl(art.banner)!} alt="Server banner" className="h-full w-full object-cover" />}
+            </div>
+            <input type="file" aria-label="Upload server banner" accept="image/png,image/jpeg,image/webp" className="block w-full text-xs text-muted" onChange={(e) => { void setArtwork('banner', e.target.files?.[0]); e.target.value = '' }} />
+            {art.banner && <button className="link mt-1" onClick={() => void removeArtwork('banner')}>Remove banner</button>}
+          </div>
+        </div>
         <div>
           <span className="label">Invite code (send this to friends)</span>
           <div className="flex gap-2">

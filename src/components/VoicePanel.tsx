@@ -45,6 +45,7 @@ export function VoiceChannel({ channel, participants, members, voice, onJoin, on
   onDelete?: () => void
 }) {
   const inside = participants.filter((p) => p.channel_id === channel.id)
+  const inThisCall = voice.channelId === channel.id
   return (
     <div>
       <div className="group flex items-center">
@@ -59,7 +60,7 @@ export function VoiceChannel({ channel, participants, members, voice, onJoin, on
         const peer = voice.channelId === channel.id ? voice.peers[p.user_id] : undefined
         return (
           <div key={p.user_id} data-testid="voice-user" className="ml-6 flex items-center gap-2 py-0.5 text-sm text-muted">
-            <Avatar user={member} size={22} />
+            <Avatar user={member} size={22} speaking={inThisCall && !!voice.speaking[p.user_id]} />
             <span className="truncate">{member?.username ?? '…'}</span>
             {p.muted && <span title="Muted">🔇</span>}
             {peer === 'connecting' && <span className="text-xs text-amber-300">connecting</span>}

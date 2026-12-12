@@ -1,10 +1,11 @@
 export interface Profile { id: string; username: string; avatar_path: string | null }
-export interface Server { id: string; name: string; owner_id: string }
+export interface Server { id: string; name: string; owner_id: string; icon_path: string | null; banner_path: string | null }
 export interface Channel { id: string; server_id: string; name: string; type: 'text' | 'voice' }
 export interface Message {
   id: string
   author_id: string
   content: string
+  image_path: string | null
   created_at: string
   edited_at: string | null
   author: Profile | null

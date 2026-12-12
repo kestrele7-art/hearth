@@ -44,7 +44,7 @@ export function useMyData(userId: string, onDm: (conversationId: string, authorI
     check(await supabase.from('profiles').select(PROFILE).eq('id', userId).single()),
   )
   const servers = useLoad<Server[]>(userId, [], async () =>
-    check(await supabase.from('servers').select('id, name, owner_id').order('created_at')),
+    check(await supabase.from('servers').select('id, name, owner_id, icon_path, banner_path').order('created_at')),
   )
   const friends = useLoad<Friendship[]>(userId, [], async () => {
     const rows = check(

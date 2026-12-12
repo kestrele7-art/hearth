@@ -10,9 +10,11 @@ interface Props {
   online: Set<string>
   userId: string
   onMessage: (user: Profile) => void
+  /** people talking in the voice call of this server (shown with the orange ring) */
+  speaking?: Record<string, boolean>
 }
 
-export default function MembersSidebar({ server, members, online, userId, onMessage }: Props) {
+export default function MembersSidebar({ server, members, online, userId, onMessage, speaking }: Props) {
   const isOwner = server.owner_id === userId
   const groups = [
     { label: 'Online', list: members.filter((m) => online.has(m.id)), on: true },
@@ -25,7 +27,7 @@ export default function MembersSidebar({ server, members, online, userId, onMess
           <h3 className="heading">{g.label} — {g.list.length}</h3>
           {g.list.map((m) => (
             <div key={m.id} data-testid="member" className={`group flex items-center gap-2 rounded-md px-2 py-1 hover:bg-raised ${g.on ? '' : 'opacity-50'}`}>
-              <Avatar user={m} online={g.on} />
+              <Avatar user={m} online={g.on} speaking={!!speaking?.[m.id]} />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm">{m.username}{m.owner && <span title="Owner"> 👑</span>}</div>
                 {m.id !== userId && (
