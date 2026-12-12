@@ -1,7 +1,7 @@
 # Cheeto muncher: a small private chat for you and your friends
 
 Servers, text and voice channels, direct messages and friends.
-Built with React, TypeScript, Vite, Tailwind, Supabase and WebRTC.
+Built with React, TypeScript, Vite, Tailwind, Supabase and WebRTC. 
 
 You need free accounts at **supabase.com**, **github.com** and **cloudflare.com**.
 Website buttons sometimes get renamed; if one differs, look for the closest match.
