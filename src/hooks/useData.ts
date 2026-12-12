@@ -198,9 +198,10 @@ export function useMutedServers(userId: string) {
 
   const setServerMuted = async (serverId: string, mute: boolean) => {
     const res = mute
-      ? await supabase.from('muted_servers').upsert({ user_id: userId, server_id: serverId })
+      ? await supabase.from('muted_servers').insert({ user_id: userId, server_id: serverId })
       : await supabase.from('muted_servers').delete().eq('user_id', userId).eq('server_id', serverId)
-    if (res.error) throw new Error(res.error.message)
+    // 23505 = it was already muted, which is fine.
+    if (res.error && res.error.code !== '23505') throw new Error(res.error.message)
     setMuted((old) => {
       const next = new Set(old)
       if (mute) next.add(serverId)

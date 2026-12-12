@@ -14,6 +14,7 @@ import FriendsView from './FriendsView'
 import ProfileDialog from './ProfileDialog'
 import ShopView from './ShopView'
 import MembersSidebar from './MembersSidebar'
+import ScreenStage from './ScreenStage'
 import { VoiceBar, VoiceChannel } from './VoicePanel'
 
 type View = { serverId: string; channelId?: string } | { serverId: null; conversationId?: string; shop?: boolean }
@@ -52,6 +53,7 @@ export default function Home({ userId }: { userId: string }) {
   const mutedRef = useRef(muted)
   mutedRef.current = muted
   const openChannelRef = useRef<string | undefined>(undefined)
+  const nameCache = useRef(new Map<string, string>()) // so a streamer's name shows even if you are in another server
 
   // Ding! Not when you chose Do Not Disturb, and not for the chat you are already looking at.
   const ding = (viewingThisChat: boolean) => {
@@ -82,6 +84,7 @@ export default function Home({ userId }: { userId: string }) {
   const me = data.profile.data
   const channels = serverData.channels.data
   const members = serverData.members.data
+  members.forEach((m) => nameCache.current.set(m.id, m.username))
   const textChannels = channels.filter((c) => c.type === 'text')
   const channel = view.serverId !== null ? textChannels.find((c) => c.id === view.channelId) ?? textChannels[0] : undefined
   openChannelRef.current = channel?.id
@@ -268,6 +271,15 @@ export default function Home({ userId }: { userId: string }) {
         <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-3">
           <button className="btn-ghost md:hidden" aria-label="Open menu" onClick={() => setDrawer('nav')}>☰</button>
           <h2 className="min-w-0 flex-1 truncate font-semibold">{title}</h2>
+          {voice.status === 'joined' && (
+            <button
+              className={voice.sharing ? 'btn-danger' : 'btn'} data-testid="share-button"
+              title={voice.sharing ? 'Stop sharing your screen' : 'Share your screen or a window with everyone in the call'}
+              onClick={() => void (voice.sharing ? engine.stopShare() : engine.startShare())}
+            >
+              {voice.sharing ? '⏹ Stop sharing' : '🖥️ Share screen'}
+            </button>
+          )}
           {server && (
             <button
               className="btn-ghost" aria-pressed={serverMuted} data-testid="server-bell"
@@ -279,6 +291,7 @@ export default function Home({ userId }: { userId: string }) {
           )}
           {server && <button className="btn-ghost lg:hidden" onClick={() => setDrawer('members')}>Members</button>}
         </header>
+        <ScreenStage voice={voice} userId={userId} names={(id) => nameCache.current.get(id) ?? 'Someone'} onStop={() => void engine.stopShare()} />
         {loadError && <p role="alert" className="bg-red-950/60 p-2 text-center text-sm text-red-200">Could not load data: {loadError}</p>}
         {server ? (
           channel ? (

@@ -1,10 +1,12 @@
-import type { VoiceState, VoiceEngine } from '../voice/VoiceEngine'
+import { useState } from 'react'
+import { SHARE_QUALITY, type ShareQuality, type VoiceState, type VoiceEngine } from '../voice/VoiceEngine'
 import type { Channel, VoiceParticipant } from '../lib/types'
 import type { Member } from '../hooks/useData'
 import { Avatar } from './ui'
 
 /** The bar above your name while you are in a call, plus voice errors. */
 export function VoiceBar({ voice, engine, channelName }: { voice: VoiceState; engine: VoiceEngine; channelName: string }) {
+  const [quality, setQuality] = useState<ShareQuality>(engine.quality)
   const states = Object.values(voice.peers)
   const status =
     voice.status === 'joining' ? 'Joining…'
@@ -29,6 +31,16 @@ export function VoiceBar({ voice, engine, channelName }: { voice: VoiceState; en
             <button className="btn-ghost flex-1" onClick={() => engine.toggleMute()}>{voice.muted ? '🔇 Unmute' : '🎙️ Mute'}</button>
             <button className="btn-danger flex-1" onClick={() => void engine.leave()}>Leave</button>
           </div>
+          {voice.sharing ? (
+            <button className="btn-danger mt-1 w-full" onClick={() => void engine.stopShare()}>⏹ Stop sharing</button>
+          ) : (
+            <div className="mt-1 space-y-1">
+              <button className="btn w-full" disabled={voice.status !== 'joined'} title="Share your whole screen, one window (like Minecraft) or a browser tab" onClick={() => void engine.startShare(quality)}>🖥️ Share screen</button>
+              <select aria-label="Stream quality" className="input py-1 text-xs" value={quality} onChange={(e) => { const q = e.target.value as ShareQuality; engine.quality = q; setQuality(q) }}>
+                {(Object.keys(SHARE_QUALITY) as ShareQuality[]).map((k) => <option key={k} value={k}>{SHARE_QUALITY[k].label}</option>)}
+              </select>
+            </div>
+          )}
         </div>
       )}
     </>
@@ -63,6 +75,7 @@ export function VoiceChannel({ channel, participants, members, voice, onJoin, on
             <Avatar user={member} size={22} speaking={inThisCall && !!voice.speaking[p.user_id]} />
             <span className="truncate">{member?.username ?? '…'}</span>
             {p.muted && <span title="Muted">🔇</span>}
+            {inThisCall && voice.screens[p.user_id] && <span title="Sharing their screen" className="rounded bg-red-600 px-1 text-[10px] font-bold text-white">LIVE</span>}
             {peer === 'connecting' && <span className="text-xs text-amber-300">connecting</span>}
             {peer === 'failed' && <span className="text-xs text-red-400">failed</span>}
           </div>
