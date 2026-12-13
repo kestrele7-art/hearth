@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { attempt, check, serverArtUrl } from '../lib/util'
 import { useMutedServers, useMyData, usePresence, useServerData } from '../hooks/useData'
 import { useLive } from '../hooks/useLive'
-import { playMessageSound, unlockAudioOnFirstTouch } from '../lib/sound'
+import { playFriendSound, playMessageSound, unlockAudioOnFirstTouch } from '../lib/sound'
+import { syncPush } from '../lib/push'
 import { useWallet } from '../hooks/useWallet'
 import { useVoice } from '../voice/useVoice'
 import type { Channel, Profile, Status } from '../lib/types'
@@ -13,11 +14,12 @@ import ChatView from './ChatView'
 import FriendsView from './FriendsView'
 import ProfileDialog from './ProfileDialog'
 import ShopView from './ShopView'
+import QuestsView from './QuestsView'
 import MembersSidebar from './MembersSidebar'
 import ScreenStage from './ScreenStage'
 import { VoiceBar, VoiceChannel } from './VoicePanel'
 
-type View = { serverId: string; channelId?: string } | { serverId: null; conversationId?: string; shop?: boolean }
+type View = { serverId: string; channelId?: string } | { serverId: null; conversationId?: string; shop?: boolean; quests?: boolean }
 type Dialog = 'add' | 'channel' | 'server' | 'settings' | null
 
 const STATUS_CHOICES: { value: Status; label: string; hint: string }[] = [
@@ -62,6 +64,7 @@ export default function Home({ userId }: { userId: string }) {
     playMessageSound()
   }
   useEffect(() => unlockAudioOnFirstTouch(), [])
+  useEffect(() => void syncPush(), [userId])
 
   const data = useMyData(userId, (conversationId, authorId) => {
     const v = viewRef.current
@@ -72,8 +75,27 @@ export default function Home({ userId }: { userId: string }) {
     setUnread((u) => new Set(u).add(conversationId))
     void data.conversations.reload()
   })
+  // Chime for a new friend request, or when someone accepts yours. Compares with the last
+  // list we saw, so nothing plays for what was already there when you opened the site.
+  const seenFriends = useRef<Map<string, string> | null>(null)
+  useEffect(() => {
+    if (!data.friends.loaded || data.friends.error) return
+    const before = seenFriends.current
+    const list = data.friends.data
+    seenFriends.current = new Map(list.map((f) => [f.id, f.status]))
+    if (!before || mineRef.current === 'dnd') return
+    const news = list.some((f) =>
+      f.status === 'pending'
+        ? f.addressee_id === userId && !before.has(f.id)
+        : f.requester_id === userId && before.get(f.id) === 'pending',
+    )
+    if (news) playFriendSound()
+  }, [data.friends.data, data.friends.loaded, data.friends.error, userId])
   const onServerMessage = (serverId: string, payload: Record<string, any>) => {
-    if (payload.author_id === userId || mutedRef.current.has(serverId)) return
+    if (payload.author_id === userId) return
+    // A muted server stays quiet, unless somebody @mentioned you.
+    const mentioned = Array.isArray(payload.mentions) && payload.mentions.includes(userId)
+    if (mutedRef.current.has(serverId) && !mentioned) return
     ding(viewRef.current.serverId === serverId && openChannelRef.current === payload.channel_id)
   }
   const server = data.servers.data.find((s) => s.id === view.serverId) ?? null
@@ -89,9 +111,11 @@ export default function Home({ userId }: { userId: string }) {
   const channel = view.serverId !== null ? textChannels.find((c) => c.id === view.channelId) ?? textChannels[0] : undefined
   openChannelRef.current = channel?.id
   const conversation = view.serverId === null ? data.conversations.data.find((c) => c.id === view.conversationId) : undefined
+  const dmPeople = useMemo(() => (conversation ? [conversation.other, ...(me ? [me] : [])] : []), [conversation, me])
   const isOwner = server?.owner_id === userId
   const serverMuted = !!server && muted.has(server.id)
   const inShop = view.serverId === null && !!view.shop
+  const inQuests = view.serverId === null && !!view.quests
 
   // You were removed, or the server was deleted.
   useEffect(() => {
@@ -139,7 +163,7 @@ export default function Home({ userId }: { userId: string }) {
   }
 
   const requests = data.friends.data.filter((f) => f.status === 'pending' && f.addressee_id === userId).length
-  const title = server ? (channel ? `#${channel.name}` : server.name) : conversation ? `@${conversation.other.username}` : inShop ? 'Shop' : 'Friends'
+  const title = server ? (channel ? `#${channel.name}` : server.name) : conversation ? `@${conversation.other.username}` : inShop ? 'Shop' : inQuests ? 'Quests' : 'Friends'
   const loadError = data.profile.error || data.servers.error || data.friends.error || serverData.channels.error
 
   return (
@@ -209,12 +233,15 @@ export default function Home({ userId }: { userId: string }) {
               </>
             ) : (
               <>
-                <button className={`row ${!conversation && !inShop ? 'row-active' : ''}`} onClick={() => go({ serverId: null })}>
+                <button className={`row ${!conversation && !inShop && !inQuests ? 'row-active' : ''}`} onClick={() => go({ serverId: null })}>
                   <span aria-hidden>👥</span> Friends
                   {requests > 0 && <span className="ml-auto rounded-full bg-red-500 px-1.5 text-xs text-white">{requests}</span>}
                 </button>
                 <button className={`row ${inShop ? 'row-active' : ''}`} onClick={() => go({ serverId: null, shop: true })}>
                   <span aria-hidden>🛍️</span> Shop
+                </button>
+                <button className={`row ${inQuests ? 'row-active' : ''}`} onClick={() => go({ serverId: null, quests: true })}>
+                  <span aria-hidden>🎯</span> Quests
                 </button>
                 <h3 className="heading">Messages</h3>
                 {data.conversations.data.map((c) => (
@@ -271,6 +298,15 @@ export default function Home({ userId }: { userId: string }) {
         <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-3">
           <button className="btn-ghost md:hidden" aria-label="Open menu" onClick={() => setDrawer('nav')}>☰</button>
           <h2 className="min-w-0 flex-1 truncate font-semibold">{title}</h2>
+          {voice.status === 'joined' && (
+            <button
+              className={voice.sharing ? 'btn-danger' : 'btn'} data-testid="share-button"
+              title={voice.sharing ? 'Stop sharing your screen' : 'Share your screen or a window with everyone in the call'}
+              onClick={() => void (voice.sharing ? engine.stopShare() : engine.startShare())}
+            >
+              {voice.sharing ? '⏹ Stop sharing' : '🖥️ Share screen'}
+            </button>
+          )}
           {server && (
             <button
               className="btn-ghost" aria-pressed={serverMuted} data-testid="server-bell"
@@ -286,14 +322,16 @@ export default function Home({ userId }: { userId: string }) {
         {loadError && <p role="alert" className="bg-red-950/60 p-2 text-center text-sm text-red-200">Could not load data: {loadError}</p>}
         {server ? (
           channel ? (
-            <ChatView key={channel.id} userId={userId} onProfile={setProfileId} title={`#${channel.name}`} source={{ table: 'messages', column: 'channel_id', id: channel.id, topic: `server:${server.id}`, event: 'message' }} />
+            <ChatView key={channel.id} userId={userId} people={members} onProfile={setProfileId} title={`#${channel.name}`} source={{ table: 'messages', column: 'channel_id', id: channel.id, topic: `server:${server.id}`, event: 'message' }} />
           ) : (
             <p className="p-8 text-center text-muted">{serverData.channels.loaded ? 'No text channels yet.' : 'Loading…'}</p>
           )
         ) : conversation ? (
-          <ChatView key={conversation.id} userId={userId} onProfile={setProfileId} title={`@${conversation.other.username}`} source={{ table: 'direct_messages', column: 'conversation_id', id: conversation.id, topic: `user:${userId}`, event: 'dm' }} />
+          <ChatView key={conversation.id} userId={userId} people={dmPeople} onProfile={setProfileId} title={`@${conversation.other.username}`} source={{ table: 'direct_messages', column: 'conversation_id', id: conversation.id, topic: `user:${userId}`, event: 'dm' }} />
         ) : inShop ? (
           <ShopView userId={userId} me={me} credits={wallet.credits} onCredits={wallet.setCredits} onProfileChanged={() => { void data.profile.reload(); void serverData.members.reload() }} />
+        ) : inQuests ? (
+          <QuestsView credits={wallet.credits} onCredits={wallet.setCredits} />
         ) : (
           <FriendsView userId={userId} friends={data.friends.data} online={online} onMessage={openDm} onProfile={setProfileId} onChanged={() => void data.friends.reload()} />
         )}

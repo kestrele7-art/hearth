@@ -1,0 +1,8 @@
+{
+  "server_dir": "/path/to/your/minecraft/server",
+  "supabase_url": "https://YOUR-PROJECT.supabase.co",
+  "supabase_publishable_key": "sb_publishable_...",
+  "server_secret": "paste the value from: select value from private.mc_config where key = 'secret';",
+  "check_every_seconds": 30,
+  "mobs": { "creeper": "minecraft:creeper" }
+}

@@ -10,6 +10,9 @@ export const avatarUrl = (path: string | null) =>
 export const serverArtUrl = (path: string | null) =>
   path ? supabase.storage.from('server-art').getPublicUrl(path).data.publicUrl : null
 
+/** Community decoration art (PNG / GIF / WebP made by users) lives in its own public bucket. */
+export const decorationArtUrl = (path: string) => supabase.storage.from('decoration-art').getPublicUrl(path).data.publicUrl
+
 /** Throws the database's error message so callers can show it. */
 export function check<T>(res: { data: T; error: { message: string } | null }): NonNullable<T> {
   if (res.error) throw new Error(res.error.message)
@@ -77,3 +80,47 @@ export async function prepareChatImage(file: File): Promise<{ blob: Blob; ext: s
   if (blob.size > MAX_CHAT_IMAGE) throw new Error('That image is too big even after shrinking (5 MB max).')
   return { blob, ext: 'webp', type: 'image/webp' }
 }
+
+export const ART_TYPES = ['image/png', 'image/gif', 'image/webp']
+export const MAX_ART_BYTES = 3 * 1024 * 1024
+
+async function readArt(file: File): Promise<{ ext: 'png' | 'gif' | 'webp'; width: number; height: number }> {
+  if (!ART_TYPES.includes(file.type)) throw new Error('Use a PNG, GIF or WebP file.')
+  if (file.size > MAX_ART_BYTES) throw new Error('That file is over 3 MB. Shrink the canvas or trim frames.')
+  let img: ImageBitmap
+  try {
+    img = await createImageBitmap(file)
+  } catch {
+    throw new Error('Could not read that image.')
+  }
+  const { width, height } = img
+  img.close()
+  return { ext: file.type === 'image/gif' ? 'gif' : file.type === 'image/webp' ? 'webp' : 'png', width, height }
+}
+
+/**
+ * Checks a decoration art file and returns its size. The file itself is uploaded untouched,
+ * so animation (GIF, animated PNG, animated WebP) and transparency are kept exactly as drawn.
+ */
+export async function checkDecorationArt(file: File) {
+  const info = await readArt(file)
+  const { width, height } = info
+  if (Math.abs(width - height) > Math.max(2, width * 0.02)) throw new Error(`Make the canvas square (yours is ${width}×${height}) so it lines up with the profile picture.`)
+  if (width < 96) throw new Error('Too small. Use a canvas of at least 96×96 (256 to 512 looks best).')
+  if (width > 1024) throw new Error('Too big. Use a canvas of at most 1024×1024 (256 to 512 is plenty).')
+  return info
+}
+
+/** Same for a profile-effect overlay. It is stretched to cover the profile card, so any shape works. */
+export async function checkEffectArt(file: File) {
+  const info = await readArt(file)
+  const { width, height } = info
+  if (Math.min(width, height) < 200) throw new Error('Too small. Use at least 200 px on the short side (something like 640×480 looks great).')
+  if (Math.max(width, height) > 1600) throw new Error('Too big. Use at most 1600 px on the long side.')
+  if (Math.max(width, height) / Math.min(width, height) > 2.5) throw new Error('Too stretched. Keep the shape between square and about 5:2.')
+  return info
+}
+
+/** Percent of a community item's price its creator earns per sale. Keep in step with `creator_cut` in migration-009. */
+export const CREATOR_CUT_PERCENT = 80
+export const creatorEarns = (price: number) => Math.floor((price * CREATOR_CUT_PERCENT) / 100)
