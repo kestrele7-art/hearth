@@ -4,6 +4,7 @@
 import { supabase } from '../lib/supabase'
 import { errorText } from '../lib/util'
 import { listen } from '../hooks/useLive'
+import { playCallSound } from '../lib/sound'
 import type { VoiceParticipant } from '../lib/types'
 
 export type PeerState = 'connecting' | 'connected' | 'failed'
@@ -147,6 +148,7 @@ export class VoiceEngine {
     if (cancelled()) return
 
     this.set({ status: 'joined' })
+    playCallSound('join')
     for (const p of data as VoiceParticipant[]) {
       if (p.user_id !== userId) this.enqueue(() => this.call(p.user_id, p.session_id))
     }
@@ -158,6 +160,7 @@ export class VoiceEngine {
     this.generation++
     const session = this.session
     const wasIn = this.state.channelId !== null
+    if (this.state.status === 'joined') playCallSound('leave')
     this.cleanup()
     this.set(idle)
     if (wasIn) await supabase.rpc('leave_voice', { session })
@@ -194,7 +197,10 @@ export class VoiceEngine {
     const { data, error } = await supabase
       .from('voice_participants').select('channel_id, session_id').eq('user_id', peer.userId).maybeSingle()
     const gone = data?.channel_id !== this.state.channelId || data?.session_id !== peer.session
-    if (!error && gone && this.peers.get(peer.userId) === peer) this.drop(peer.userId)
+    if (!error && gone && this.peers.get(peer.userId) === peer) {
+      this.drop(peer.userId)
+      playCallSound('leave')
+    }
   }
 
   private async fail(message: string) {
@@ -360,6 +366,7 @@ export class VoiceEngine {
     if (!peer || peer.session !== fromSession) {
       if (signal.type === 'answer') return
       peer = this.createPeer(from, fromSession, false)
+      playCallSound('join') // someone new is calling us: they just joined
     }
     const { pc } = peer
     if (signal.type === 'candidate') {

@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase'
 import { USERNAME_RE, attempt, check, errorText, resizeAvatar, resizeCover, serverArtUrl } from '../lib/util'
 import type { Channel, Profile, Server } from '../lib/types'
 import { disablePush, enablePush, pushState, sendTestPush, type PushState } from '../lib/push'
-import { playMessageSound, setSoundEnabled, soundEnabled } from '../lib/sound'
+import { playCallSound, playMessageSound, setSoundEnabled, soundEnabled } from '../lib/sound'
 import { Avatar, Modal } from './ui'
 
 /** A small form that shows errors and disables its button while working. */
@@ -239,6 +239,8 @@ export function SettingsDialog({ profile, onClose, onSaved }: { profile: Profile
             Message sound
           </label>
           <button className="link" disabled={!sound} onClick={() => playMessageSound(true)}>Test sound</button>
+          <button className="link" onClick={() => playCallSound('join')}>Test join</button>
+          <button className="link" onClick={() => playCallSound('leave')}>Test leave</button>
         </div>
         <p className="-mt-3 text-xs text-muted">Turn a single server's sound off with the 🔔 button at the top of that server. Do Not Disturb silences everything.</p>
         <div className="space-y-1.5 rounded-lg border border-line p-3">

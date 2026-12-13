@@ -72,3 +72,31 @@ export function playMessageSound(force = false) {
     }
   })
 }
+
+/** Voice call sounds: "buh-DOOP" (going up) when someone joins, "doo-BUH" (going down) when someone leaves. */
+export function playCallSound(kind: 'join' | 'leave') {
+  const c = audio()
+  if (!c || c.state === 'closed') return
+  const play = () => {
+    const t0 = c.currentTime + 0.05
+    const notes = kind === 'join' ? [523.25, 880] : [783.99, 440]
+    notes.forEach((freq, i) => {
+      const t = t0 + i * 0.13
+      const osc = c.createOscillator()
+      const gain = c.createGain()
+      osc.type = 'triangle'
+      // A tiny upward slide into each note gives it the round "boop" shape.
+      osc.frequency.setValueAtTime(freq * 0.85, t)
+      osc.frequency.exponentialRampToValueAtTime(freq, t + 0.03)
+      gain.gain.setValueAtTime(0.0001, t)
+      gain.gain.exponentialRampToValueAtTime(0.4, t + 0.015)
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + (i ? 0.3 : 0.14))
+      osc.connect(gain).connect(c.destination)
+      osc.start(t)
+      osc.stop(t + 0.32)
+    })
+  }
+  // Turning the mic on can pause the sound system (especially on phones), so wake it first.
+  if (c.state === 'running') play()
+  else c.resume().then(play, () => {})
+}
