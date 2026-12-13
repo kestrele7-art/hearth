@@ -44,7 +44,10 @@ export async function enablePush() {
   if (permission !== 'granted') throw new Error('Notifications were not allowed. You can change this in your browser settings for this site.')
 
   const res = await fetch('/api/push')
-  if (!res.ok) throw new Error('Push is not set up on the server yet. See the README (Push notifications).')
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string; missing?: string[] }
+    throw new Error(err.error ? err.error + (err.missing?.length ? ` Missing: ${err.missing.join(', ')}.` : '') : 'Push is not set up on the server yet. See the README (Push notifications).')
+  }
   const { publicKey } = (await res.json()) as { publicKey: string }
 
   const reg = await navigator.serviceWorker.ready

@@ -2,7 +2,7 @@
 //   GET  -> the public VAPID key (the browser needs it to sign up for notifications)
 //   POST -> called ONLY by your database when a message arrives; sends the notifications
 // The private key and the shared secret live in Cloudflare's settings, never in the code.
-import { endpointAllowed, sendPush, type Subscription } from '../_lib/webpush'
+import { endpointAllowed, sendPush, vapidKeysMatch, type Subscription } from '../_lib/webpush'
 
 interface Env {
   VAPID_PUBLIC_KEY?: string
@@ -30,7 +30,11 @@ function missingVars(env: Env): string[] {
 export async function onRequestGet({ env }: { env: Env }) {
   const missing = missingVars(env)
   if (missing.length) return json({ error: 'Push is not set up', missing }, 404)
-  return json({ publicKey: env.VAPID_PUBLIC_KEY })
+  const keysMatch = await vapidKeysMatch({ publicKey: env.VAPID_PUBLIC_KEY!.trim(), privateKey: env.VAPID_PRIVATE_KEY!.trim(), subject: '' })
+  if (!keysMatch) {
+    return json({ error: 'VAPID_PUBLIC_KEY (wrangler.jsonc) and VAPID_PRIVATE_KEY (Cloudflare secret) are not a matching pair. Generate one pair with scripts/make-push-keys.mjs and use both.' }, 500)
+  }
+  return json({ publicKey: env.VAPID_PUBLIC_KEY!.trim() })
 }
 
 export async function onRequestPost({ request, env }: { request: Request; env: Env }) {
@@ -52,9 +56,17 @@ export async function onRequestPost({ request, env }: { request: Request; env: E
     url: typeof n.url === 'string' && n.url.startsWith('/') ? n.url : '/',
     tag: String(n.tag ?? 'message').slice(0, 64),
   }
-  const vapid = { publicKey: env.VAPID_PUBLIC_KEY!, privateKey: env.VAPID_PRIVATE_KEY!, subject: env.VAPID_SUBJECT || 'mailto:admin@example.com' }
+  const vapid = { publicKey: env.VAPID_PUBLIC_KEY!.trim(), privateKey: env.VAPID_PRIVATE_KEY!.trim(), subject: env.VAPID_SUBJECT || 'mailto:admin@example.com' }
 
   const results = await Promise.allSettled(subs.map((s) => sendPush(s, message, vapid)))
-  const statuses = results.map((r) => (r.status === 'fulfilled' ? r.value : 0))
-  return json({ sent: statuses.filter((s) => s >= 200 && s < 300).length, total: subs.length })
+  const statuses = results.map((r) => (r.status === 'fulfilled' ? r.value.status : 0))
+  // Diagnostics: what each push service answered (shows up in Supabase net._http_response and the Worker logs).
+  const detail = results.map((r, i) => ({
+    host: new URL(subs[i].endpoint).hostname,
+    status: statuses[i],
+    reason: r.status === 'fulfilled' ? r.value.text.slice(0, 200) : String((r.reason as Error)?.message ?? r.reason).slice(0, 200),
+  }))
+  const keysMatch = await vapidKeysMatch(vapid)
+  console.log('push results', JSON.stringify({ keysMatch, detail }))
+  return json({ sent: statuses.filter((s) => s >= 200 && s < 300).length, total: subs.length, keysMatch, detail })
 }

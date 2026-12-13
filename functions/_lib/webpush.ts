@@ -91,7 +91,7 @@ async function vapidHeader(endpoint: string, v: Vapid): Promise<string> {
 }
 
 /** Sends one notification. Returns the HTTP status from the push service (201 = accepted, 404/410 = device is gone). */
-export async function sendPush(sub: Subscription, message: object, vapid: Vapid, fetchImpl: typeof fetch = fetch): Promise<number> {
+export async function sendPush(sub: Subscription, message: object, vapid: Vapid, fetchImpl: typeof fetch = fetch): Promise<{ status: number; text: string }> {
   const body = await encryptPayload(sub, enc.encode(JSON.stringify(message)))
   const res = await fetchImpl(sub.endpoint, {
     method: 'POST',
@@ -104,5 +104,23 @@ export async function sendPush(sub: Subscription, message: object, vapid: Vapid,
     },
     body,
   })
-  return res.status
+  return { status: res.status, text: res.status >= 300 ? await res.text().catch(() => '') : '' }
+}
+
+/** True when the public and private VAPID keys are a real pair (a mismatch makes Google/Apple reject every push with 403). */
+export async function vapidKeysMatch(v: Vapid): Promise<boolean> {
+  try {
+    const pub = b64uToBytes(v.publicKey)
+    if (pub.length !== 65 || pub[0] !== 4) return false
+    const x = bytesToB64u(pub.slice(1, 33))
+    const y = bytesToB64u(pub.slice(33, 65))
+    const ec = { name: 'ECDSA', namedCurve: 'P-256' } as const
+    const priv = await crypto.subtle.importKey('jwk', { kty: 'EC', crv: 'P-256', x, y, d: v.privateKey, ext: true }, ec, false, ['sign'])
+    const pubKey = await crypto.subtle.importKey('jwk', { kty: 'EC', crv: 'P-256', x, y, ext: true }, ec, false, ['verify'])
+    const data = enc.encode('vapid-self-check')
+    const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, priv, data)
+    return await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pubKey, sig, data)
+  } catch {
+    return false
+  }
 }
