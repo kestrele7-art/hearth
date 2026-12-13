@@ -46,3 +46,8 @@ about a minute. Then Ctrl+F5.
    notifications > Turn on > Send test.
 iPhone/iPad: Safari > Share > "Add to Home Screen", open the app from the Home Screen, THEN turn it on
 (Apple only allows push for Home Screen apps, iOS 16.4 or newer).
+
+## Your site is a Cloudflare WORKER (not Pages)
+The `/functions` folder only works on Pages. For a Worker, the files `wrangler.jsonc` and
+`worker/index.ts` make /api/push (and /api/turn) work. The name inside wrangler.jsonc ("hearth")
+must match your Worker's name in the Cloudflare dashboard.
