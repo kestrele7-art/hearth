@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { CHAT_IMAGE_TYPES, MAX_MESSAGE, attempt, check, errorText, formatTime, prepareChatImage } from '../lib/util'
 import { useLive } from '../hooks/useLive'
-import type { Message } from '../lib/types'
+import { useTyping } from '../hooks/useTyping'
+import { mentionAtCaret, renderMentions } from '../lib/mentions'
+import type { Message, Profile } from '../lib/types'
 import { Avatar } from './ui'
 import ChatImage from './ChatImage'
 
@@ -28,7 +30,14 @@ function merge(list: Message[], incoming: Message[]) {
   return [...map.values()].sort(byTime)
 }
 
-export default function ChatView({ source, userId, title, onProfile }: { source: ChatSource; userId: string; title: string; onProfile?: (userId: string) => void }) {
+export default function ChatView({ source, userId, title, people, onProfile }: {
+  source: ChatSource
+  userId: string
+  title: string
+  /** Everyone in this chat (including you): used for @mentions and "is typing". */
+  people: Profile[]
+  onProfile?: (userId: string) => void
+}) {
   const [messages, setMessages] = useState<Message[]>([])
   const [hasOlder, setHasOlder] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -40,6 +49,50 @@ export default function ChatView({ source, userId, title, onProfile }: { source:
   const scroller = useRef<HTMLDivElement>(null)
   const stickToBottom = useRef(true)
   const fileInput = useRef<HTMLInputElement>(null)
+  const textarea = useRef<HTMLTextAreaElement>(null)
+  const [mention, setMention] = useState<{ start: number; query: string } | null>(null)
+  const [pick, setPick] = useState(0)
+  const { typingIds, notifyTyping, resetTyping, clearTyper } = useTyping(source.id, userId)
+
+  const byName = useMemo(() => new Map(people.map((p) => [p.username.toLowerCase(), p])), [people])
+  const byId = useMemo(() => new Map(people.map((p) => [p.id, p])), [people])
+  const candidates = useMemo(() => {
+    if (!mention) return []
+    return people
+      .filter((p) => p.id !== userId && p.username.toLowerCase().includes(mention.query))
+      .sort((a, b) => {
+        const A = a.username.toLowerCase().startsWith(mention.query) ? 0 : 1
+        const B = b.username.toLowerCase().startsWith(mention.query) ? 0 : 1
+        return A - B || a.username.localeCompare(b.username)
+      })
+      .slice(0, 6)
+  }, [mention, people, userId])
+
+  const updateMention = (value: string, caret: number) => {
+    setMention(mentionAtCaret(value, caret))
+    setPick(0)
+  }
+  const insertMention = (p: Profile) => {
+    if (!mention) return
+    const el = textarea.current
+    const caret = el?.selectionStart ?? draft.length
+    setDraft(draft.slice(0, mention.start) + '@' + p.username + ' ' + draft.slice(caret))
+    setMention(null)
+    const pos = mention.start + p.username.length + 2
+    requestAnimationFrame(() => {
+      el?.focus()
+      el?.setSelectionRange(pos, pos)
+    })
+  }
+
+  // Someone's new message means they stopped typing.
+  const lastMessage = messages[messages.length - 1]
+  useEffect(() => {
+    if (lastMessage) clearTyper(lastMessage.author_id)
+  }, [lastMessage?.id, lastMessage?.author_id, clearTyper])
+  const typers = typingIds.map((id) => byId.get(id)?.username ?? 'Someone')
+  const typingText =
+    typers.length === 0 ? '' : typers.length === 1 ? `${typers[0]} is typing…` : typers.length === 2 ? `${typers[0]} and ${typers[1]} are typing…` : 'Several people are typing…'
 
   const query = useCallback(
     () => supabase.from(source.table).select(select(source)).eq(source.column, source.id),
@@ -148,6 +201,8 @@ export default function ChatView({ source, userId, title, onProfile }: { source:
       stickToBottom.current = true
       setMessages((old) => merge(old, [row as unknown as Message]))
       setDraft('')
+      setMention(null)
+      resetTyping()
       clearPending()
     } catch (e) {
       // Don't leave an orphaned file behind if the message itself failed.
@@ -198,8 +253,10 @@ export default function ChatView({ source, userId, title, onProfile }: { source:
       >
         {hasOlder && <button className="link mb-3 block w-full" onClick={loadOlder}>Load older messages</button>}
         {!loading && messages.length === 0 && <p className="py-8 text-center text-sm text-muted">No messages yet. Say hello to {title}!</p>}
-        {messages.map((m) => (
-          <div key={m.id} data-testid="message" className="group flex gap-3 rounded-md px-1 py-1.5 hover:bg-raised/40">
+        {messages.map((m) => {
+          const rendered = m.content ? renderMentions(m.content, byName, userId, onProfile) : null
+          return (
+          <div key={m.id} data-testid="message" className={`group flex gap-3 rounded-md px-1 py-1.5 ${rendered?.mentionsMe && m.author_id !== userId ? 'border-l-2 border-amber-400 bg-amber-400/10' : 'hover:bg-raised/40'}`}>
             <button className="h-9 shrink-0 cursor-pointer self-start" aria-label="View profile" onClick={() => onProfile?.(m.author_id)}><Avatar user={m.author} size={36} /></button>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-baseline gap-x-2">
@@ -225,7 +282,7 @@ export default function ChatView({ source, userId, title, onProfile }: { source:
               ) : (
                 (m.content || m.edited_at) && (
                   <p className="text-sm break-words whitespace-pre-wrap">
-                    {m.content}
+                    {rendered?.nodes}
                     {m.edited_at && <span className="ml-1 text-xs text-muted">(edited)</span>}
                   </p>
                 )
@@ -233,7 +290,8 @@ export default function ChatView({ source, userId, title, onProfile }: { source:
               {m.image_path && <ChatImage path={m.image_path} onLoad={keepBottom} />}
             </div>
           </div>
-        ))}
+          )
+        })}
       </div>
       {error && <p role="alert" className="px-4 pb-1 text-sm text-red-400">{error}</p>}
       {pending && (
@@ -243,7 +301,26 @@ export default function ChatView({ source, userId, title, onProfile }: { source:
           <button className="link" onClick={clearPending}>Remove</button>
         </div>
       )}
-      <div className="flex items-end gap-2 p-3 pt-1">
+      <div aria-live="polite" data-testid="typing" className="h-5 truncate px-4 text-xs text-muted">{typingText}</div>
+      <div className="relative flex items-end gap-2 p-3 pt-1">
+        {candidates.length > 0 && (
+          <div role="listbox" aria-label="Mention someone" className="absolute bottom-full left-12 z-10 mb-1 w-64 overflow-hidden rounded-md border border-line bg-side shadow-lg">
+            {candidates.map((p, i) => (
+              <button
+                key={p.id} role="option" aria-selected={i === pick} type="button"
+                className={`flex w-full cursor-pointer items-center gap-2 px-2 py-1.5 text-left text-sm ${i === pick ? 'bg-raised' : 'hover:bg-raised/60'}`}
+                onMouseDown={(e) => {
+                  e.preventDefault() // keep the cursor in the message box
+                  insertMention(p)
+                }}
+                onMouseEnter={() => setPick(i)}
+              >
+                <Avatar user={p} size={24} />
+                <span className="truncate">{p.username}</span>
+              </button>
+            ))}
+          </div>
+        )}
         <input
           ref={fileInput} type="file" accept={CHAT_IMAGE_TYPES.join(',')} className="hidden" aria-label="Attach image"
           onChange={(e) => {
@@ -253,8 +330,37 @@ export default function ChatView({ source, userId, title, onProfile }: { source:
         />
         <button className="btn-ghost" title="Attach an image (or paste / drag one in)" aria-label="Attach image" onClick={() => fileInput.current?.click()}>📎</button>
         <textarea
+          ref={textarea}
           className="input max-h-40 resize-none bg-raised" rows={1} maxLength={MAX_MESSAGE} aria-label="Message"
-          placeholder={`Message ${title}`} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={onEnter(() => void send())} onPaste={onPaste}
+          placeholder={`Message ${title}`} value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value)
+            updateMention(e.target.value, e.target.selectionStart)
+            if (e.target.value.trim()) notifyTyping()
+          }}
+          onSelect={(e) => updateMention(e.currentTarget.value, e.currentTarget.selectionStart)}
+          onBlur={() => setMention(null)}
+          onKeyDown={(e) => {
+            if (candidates.length > 0 && !e.nativeEvent.isComposing) {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault()
+                setPick((i) => (i + (e.key === 'ArrowDown' ? 1 : candidates.length - 1)) % candidates.length)
+                return
+              }
+              if (e.key === 'Enter' || e.key === 'Tab') {
+                e.preventDefault()
+                insertMention(candidates[Math.min(pick, candidates.length - 1)])
+                return
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                setMention(null)
+                return
+              }
+            }
+            onEnter(() => void send())(e)
+          }}
+          onPaste={onPaste}
         />
         <button className="btn" disabled={(!draft.trim() && !pending) || sending} onClick={() => void send()}>Send</button>
       </div>

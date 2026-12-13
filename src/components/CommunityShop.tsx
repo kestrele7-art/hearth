@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import { ART_TYPES, attempt, check, checkDecorationArt, checkEffectArt, errorText } from '../lib/util'
+import { ART_TYPES, CREATOR_CUT_PERCENT, attempt, check, checkDecorationArt, checkEffectArt, creatorEarns, errorText } from '../lib/util'
 import { ANIMS, MODES, type CosmeticKind } from '../lib/cosmetics'
 import type { ItemConfig, Profile, ShopItem, Visibility } from '../lib/types'
 import { Modal } from './ui'
@@ -62,14 +62,14 @@ export default function CommunityTab({ items, userId, me, credits, owned, equipp
           <input type="checkbox" checked={mineOnly} onChange={(e) => setMineOnly(e.target.checked)} /> Only mine
         </label>
       </div>
-      <p className="mb-3 text-sm text-muted">Made by people here. Making an item is free. Using one costs Soup credits, the price its creator picked.</p>
+      <p className="mb-3 text-sm text-muted">Made by people here. Making an item is free. Using one costs Soup credits, the price its creator picked. Creators use their own items for free and earn {CREATOR_CUT_PERCENT}% of every sale.</p>
 
       <div className="grid grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-3">
         {shown.map((item) => {
           const mineItem = item.creator_id === userId
           const have = owned.has(item.id)
           const on = equipped[item.kind] === item.id
-          const poor = credits !== null && credits < item.price
+          const poor = !mineItem && credits !== null && credits < item.price
           return (
             <div key={item.id} data-testid="community-item" className={`flex flex-col overflow-hidden rounded-xl bg-side ${on ? 'ring-2 ring-accent' : ''}`}>
               <div className="relative flex h-32 items-center justify-center overflow-hidden bg-rail">
@@ -87,7 +87,7 @@ export default function CommunityTab({ items, userId, me, credits, owned, equipp
                   </button>
                 ) : (
                   <button className="btn" disabled={busy !== null || poor} title={poor ? 'Not enough Soup credits yet' : undefined} onClick={() => onBuy(item)}>
-                    🍲 {item.price}
+                    {mineItem ? 'Get it free' : `🍲 ${item.price}`}
                   </button>
                 )}
                 {mineItem && item.active && (
@@ -298,6 +298,7 @@ function CreateItemDialog({ me, onClose, onDone }: { me: Profile | null; onClose
           <label className="block">
             <span className="label">Price (🍲 0 to 500)</span>
             <input className="input" type="number" min={0} max={500} value={price} onChange={(e) => setPrice(Math.max(0, Math.min(500, Math.floor(Number(e.target.value) || 0))))} />
+            <span className="mt-1 block text-xs text-muted">You earn 🍲 {creatorEarns(price)} per sale</span>
           </label>
           <label className="block">
             <span className="label">Who can see it</span>

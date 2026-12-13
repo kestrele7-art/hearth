@@ -5,6 +5,7 @@ import { DECORATIONS, EFFECTS, FRAMES, hasDefinition, registerCommunityItems, ty
 import type { FullProfile, Profile, ShopItem } from '../lib/types'
 import ItemPreview from './ItemPreview'
 import CommunityTab from './CommunityShop'
+import MyItems from './MyItems'
 
 const TABS: { kind: CosmeticKind; label: string; blurb: string }[] = [
   { kind: 'decoration', label: 'Avatar Decorations', blurb: 'Dress up your profile picture everywhere it appears.' },
@@ -20,7 +21,7 @@ export default function ShopView({ userId, me, credits, onCredits, onProfileChan
   onCredits: (n: number) => void
   onProfileChanged: () => void
 }) {
-  const [tab, setTab] = useState<CosmeticKind | 'community'>('decoration')
+  const [tab, setTab] = useState<CosmeticKind | 'community' | 'mine'>('decoration')
   const [items, setItems] = useState<ShopItem[]>([])
   const [owned, setOwned] = useState<Set<string>>(new Set())
   const [equipped, setEquipped] = useState<Record<CosmeticKind, string | null>>({ decoration: null, effect: null, frame: null })
@@ -52,7 +53,7 @@ export default function ShopView({ userId, me, credits, onCredits, onProfileChan
   }, [load])
 
   const buy = (item: ShopItem) =>
-    confirm(`Buy ${item.name} for ${item.price} Soup credits?`) &&
+    confirm(item.creator_id === userId ? `Get your own item "${item.name}" for free?` : `Buy ${item.name} for ${item.price} Soup credits?`) &&
     attempt(async () => {
       setBusy(item.id)
       try {
@@ -76,8 +77,8 @@ export default function ShopView({ userId, me, credits, onCredits, onProfileChan
       }
     })
 
-  const current = tab === 'community' ? { blurb: '' } : TABS.find((t) => t.kind === tab)!
-  const shown = tab === 'community' ? [] : items.filter((i) => !i.creator_id && i.kind === tab)
+  const current = tab === 'community' || tab === 'mine' ? { blurb: '' } : TABS.find((t) => t.kind === tab)!
+  const shown = tab === 'community' || tab === 'mine' ? [] : items.filter((i) => !i.creator_id && i.kind === tab)
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-4">
@@ -94,11 +95,14 @@ export default function ShopView({ userId, me, credits, onCredits, onProfileChan
           <button key={t.kind} role="tab" aria-selected={tab === t.kind} onClick={() => setTab(t.kind)} className={tab === t.kind ? 'btn' : 'btn-ghost'}>{t.label}</button>
         ))}
         <button role="tab" aria-selected={tab === 'community'} onClick={() => setTab('community')} className={tab === 'community' ? 'btn' : 'btn-ghost'}>🧑‍🎨 Community Shop</button>
+        <button role="tab" aria-selected={tab === 'mine'} onClick={() => setTab('mine')} className={tab === 'mine' ? 'btn' : 'btn-ghost'}>📈 My items</button>
       </div>
-      {tab !== 'community' && <p className="mb-3 text-sm text-muted">{current.blurb}</p>}
+      {tab !== 'community' && tab !== 'mine' && <p className="mb-3 text-sm text-muted">{current.blurb}</p>}
       {loadError && <p role="alert" className="mb-3 text-sm text-red-400">Could not load the shop: {loadError}. Did you run migration-003 and migration-004 in Supabase?</p>}
 
-      {tab === 'community' ? (
+      {tab === 'mine' ? (
+        <MyItems userId={userId} onCredits={onCredits} />
+      ) : tab === 'community' ? (
         <CommunityTab
           items={items.filter((i) => i.creator_id)} userId={userId} me={me} credits={credits} owned={owned} equipped={equipped}
           busy={busy} onBuy={(i) => void buy(i)} onEquip={(k, id) => void equip(k, id)} onChanged={load}

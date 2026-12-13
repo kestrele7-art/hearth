@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { attempt, check, serverArtUrl } from '../lib/util'
 import { useMutedServers, useMyData, usePresence, useServerData } from '../hooks/useData'
@@ -91,7 +91,10 @@ export default function Home({ userId }: { userId: string }) {
     if (news) playFriendSound()
   }, [data.friends.data, data.friends.loaded, data.friends.error, userId])
   const onServerMessage = (serverId: string, payload: Record<string, any>) => {
-    if (payload.author_id === userId || mutedRef.current.has(serverId)) return
+    if (payload.author_id === userId) return
+    // A muted server stays quiet, unless somebody @mentioned you.
+    const mentioned = Array.isArray(payload.mentions) && payload.mentions.includes(userId)
+    if (mutedRef.current.has(serverId) && !mentioned) return
     ding(viewRef.current.serverId === serverId && openChannelRef.current === payload.channel_id)
   }
   const server = data.servers.data.find((s) => s.id === view.serverId) ?? null
@@ -107,6 +110,7 @@ export default function Home({ userId }: { userId: string }) {
   const channel = view.serverId !== null ? textChannels.find((c) => c.id === view.channelId) ?? textChannels[0] : undefined
   openChannelRef.current = channel?.id
   const conversation = view.serverId === null ? data.conversations.data.find((c) => c.id === view.conversationId) : undefined
+  const dmPeople = useMemo(() => (conversation ? [conversation.other, ...(me ? [me] : [])] : []), [conversation, me])
   const isOwner = server?.owner_id === userId
   const serverMuted = !!server && muted.has(server.id)
   const inShop = view.serverId === null && !!view.shop
@@ -313,12 +317,12 @@ export default function Home({ userId }: { userId: string }) {
         {loadError && <p role="alert" className="bg-red-950/60 p-2 text-center text-sm text-red-200">Could not load data: {loadError}</p>}
         {server ? (
           channel ? (
-            <ChatView key={channel.id} userId={userId} onProfile={setProfileId} title={`#${channel.name}`} source={{ table: 'messages', column: 'channel_id', id: channel.id, topic: `server:${server.id}`, event: 'message' }} />
+            <ChatView key={channel.id} userId={userId} people={members} onProfile={setProfileId} title={`#${channel.name}`} source={{ table: 'messages', column: 'channel_id', id: channel.id, topic: `server:${server.id}`, event: 'message' }} />
           ) : (
             <p className="p-8 text-center text-muted">{serverData.channels.loaded ? 'No text channels yet.' : 'Loading…'}</p>
           )
         ) : conversation ? (
-          <ChatView key={conversation.id} userId={userId} onProfile={setProfileId} title={`@${conversation.other.username}`} source={{ table: 'direct_messages', column: 'conversation_id', id: conversation.id, topic: `user:${userId}`, event: 'dm' }} />
+          <ChatView key={conversation.id} userId={userId} people={dmPeople} onProfile={setProfileId} title={`@${conversation.other.username}`} source={{ table: 'direct_messages', column: 'conversation_id', id: conversation.id, topic: `user:${userId}`, event: 'dm' }} />
         ) : inShop ? (
           <ShopView userId={userId} me={me} credits={wallet.credits} onCredits={wallet.setCredits} onProfileChanged={() => { void data.profile.reload(); void serverData.members.reload() }} />
         ) : (

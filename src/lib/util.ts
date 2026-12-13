@@ -120,3 +120,7 @@ export async function checkEffectArt(file: File) {
   if (Math.max(width, height) / Math.min(width, height) > 2.5) throw new Error('Too stretched. Keep the shape between square and about 5:2.')
   return info
 }
+
+/** Percent of a community item's price its creator earns per sale. Keep in step with `creator_cut` in migration-009. */
+export const CREATOR_CUT_PERCENT = 80
+export const creatorEarns = (price: number) => Math.floor((price * CREATOR_CUT_PERCENT) / 100)
