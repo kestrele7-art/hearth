@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import { ART_TYPES, attempt, check, checkDecorationArt, errorText } from '../lib/util'
+import { ART_TYPES, attempt, check, checkDecorationArt, checkEffectArt, errorText } from '../lib/util'
 import { ANIMS, MODES, type CosmeticKind } from '../lib/cosmetics'
 import type { ItemConfig, Profile, ShopItem, Visibility } from '../lib/types'
 import { Modal } from './ui'
@@ -137,10 +137,10 @@ function CreateItemDialog({ me, onClose, onDone }: { me: Profile | null; onClose
   // Decorations can also be made from your own art (a PNG / GIF / WebP you drew).
   const [look, setLook] = useState<'ring' | 'art'>('ring')
   const [file, setFile] = useState<File | null>(null)
-  const [fileInfo, setFileInfo] = useState<{ ext: 'png' | 'gif' | 'webp'; width: number } | null>(null)
+  const [fileInfo, setFileInfo] = useState<{ ext: 'png' | 'gif' | 'webp'; width: number; height: number } | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [scale, setScale] = useState(1.5)
-  const art = kind === 'decoration' && look === 'art'
+  const art = (kind === 'decoration' || kind === 'effect') && look === 'art'
 
   useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl) }, [previewUrl])
 
@@ -148,7 +148,7 @@ function CreateItemDialog({ me, onClose, onDone }: { me: Profile | null; onClose
     if (!f) return
     setError('')
     try {
-      const info = await checkDecorationArt(f)
+      const info = kind === 'effect' ? await checkEffectArt(f) : await checkDecorationArt(f)
       setFile(f)
       setFileInfo(info)
       setPreviewUrl(URL.createObjectURL(f))
@@ -159,6 +159,7 @@ function CreateItemDialog({ me, onClose, onDone }: { me: Profile | null; onClose
 
   const changeKind = (k: CosmeticKind) => {
     setKind(k)
+    setFile(null); setFileInfo(null); setPreviewUrl(null) // a file checked for one type may not fit another
     setAnim(k === 'decoration' ? 'spin' : 'flow')
     if (k === 'effect') setColors((c) => c.slice(0, 1))
     else setColors((c) => (c.length < 2 ? DEFAULT_COLORS.slice(0, 2) : c))
@@ -166,7 +167,7 @@ function CreateItemDialog({ me, onClose, onDone }: { me: Profile | null; onClose
 
   const cleanEmoji = [...emoji.trim()].slice(0, 8).join('')
   const config: ItemConfig =
-    art ? { colors: [], image: previewUrl ?? '', scale }
+    art ? { colors: [], image: previewUrl ?? '', ...(kind === 'decoration' ? { scale } : {}) }
     : kind === 'decoration' ? { colors, anim, ...(cleanEmoji ? { emoji: cleanEmoji } : {}) }
     : kind === 'frame' ? { colors, anim }
     : { colors: colors.slice(0, 1), mode, ...(cleanEmoji ? { emoji: cleanEmoji } : {}) }
@@ -183,7 +184,7 @@ function CreateItemDialog({ me, onClose, onDone }: { me: Profile | null; onClose
         const up = await supabase.storage.from('decoration-art').upload(path, file, { contentType: file.type, cacheControl: '31536000' })
         if (up.error) throw new Error(up.error.message)
         uploaded = path
-        finalConfig = { colors: [], image: path, scale: Math.round(scale * 100) / 100 }
+        finalConfig = { colors: [], image: path, ...(kind === 'decoration' ? { scale: Math.round(scale * 100) / 100 } : {}) }
       }
       check(await supabase.rpc('create_community_item', {
         item_kind: kind, item_name: name.trim(), item_price: price, item_visibility: visibility, item_config: finalConfig,
@@ -216,7 +217,7 @@ function CreateItemDialog({ me, onClose, onDone }: { me: Profile | null; onClose
           </select>
         </label>
 
-        {kind === 'decoration' && (
+        {(kind === 'decoration' || kind === 'effect') && (
           <div role="group" aria-label="How the decoration is made" className="grid grid-cols-2 gap-1 rounded-lg bg-rail p-1">
             <button type="button" aria-pressed={look === 'ring'} className={look === 'ring' ? 'btn' : 'btn-ghost !bg-transparent'} onClick={() => setLook('ring')}>Colored ring</button>
             <button type="button" aria-pressed={look === 'art'} className={look === 'art' ? 'btn' : 'btn-ghost !bg-transparent'} onClick={() => setLook('art')}>My own art</button>
@@ -235,11 +236,12 @@ function CreateItemDialog({ me, onClose, onDone }: { me: Profile | null; onClose
               <input type="file" accept={ART_TYPES.join(',')} aria-label="Upload decoration art" className="block w-full text-xs text-muted" onChange={(e) => { void pickFile(e.target.files?.[0]); e.target.value = '' }} />
             </label>
             <p className="text-xs text-muted">
-              Draw on a <b>square transparent canvas</b>, 256 to 512 px, max 3 MB. Leave the middle empty: your profile picture
-              shows through there, and ears, wings or tails can reach past its edge. Animated GIFs, animated PNGs and animated WebPs
-              keep moving.
+              {kind === 'effect'
+                ? <>Use a <b>transparent</b> PNG, GIF or WebP, about 640×480, max 3 MB. It is stretched to cover the whole profile card, behind the text, so keep the lower part calm. Animated files keep moving.</>
+                : <>Draw on a <b>square transparent canvas</b>, 256 to 512 px, max 3 MB. Leave the middle empty: your profile picture shows through there, and ears, wings or tails can reach past its edge. Animated GIFs, animated PNGs and animated WebPs keep moving.</>}
             </p>
-            {file && fileInfo && (
+            {file && fileInfo && kind === 'effect' && <p className="text-xs text-muted">{file.name} · {fileInfo.width}×{fileInfo.height}</p>}
+            {file && fileInfo && kind === 'decoration' && (
               <label className="block">
                 <span className="label">Canvas size vs. picture ({scale.toFixed(2)}×)</span>
                 <input type="range" min={1} max={2} step={0.05} value={scale} className="w-full" onChange={(e) => setScale(Number(e.target.value))} />

@@ -1,3 +1,7 @@
+# Update 7: profile effects from your own art
+
+Create an item > Profile Effect > My own art. Upload a transparent PNG/GIF/WebP (about 640x480, max 3 MB); it covers the profile card behind the text. Run `supabase/migration-007-art-effects.sql` once (after 006), then redeploy.
+
 # Update 6: community decorations from your own art
 
 In Shop > Community Shop > Create an item > Avatar Decoration, pick **My own art** and upload a

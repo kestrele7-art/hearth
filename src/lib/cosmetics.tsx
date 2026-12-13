@@ -97,8 +97,20 @@ const rnd = (i: number, salt: number) => {
   return x - Math.floor(x)
 }
 
+/** A profile effect made from uploaded art (e.g. an animated aurora). Covers the whole card, behind the text. */
+function ArtEffect({ image }: { image: string }) {
+  const src = image.startsWith('blob:') ? image : decorationArtUrl(image) // blob: = preview before upload
+  return (
+    <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+      <img alt="" src={src} draggable={false} className="h-full w-full select-none object-cover" style={{ objectPosition: 'center top' }} />
+    </div>
+  )
+}
+
 export function ProfileEffect({ id, config }: { id?: string | null; config?: ItemConfig | null }) {
   const def = useCosmetic(id)
+  const raw = config ?? (def?.kind === 'effect' ? def.config : undefined)
+  if (raw && raw.image !== undefined) return raw.image ? <ArtEffect image={raw.image} /> : null // '' = nothing chosen yet
   const cfg = config ? effectFromConfig(config) : id ? EFFECTS[id] ?? (def?.kind === 'effect' ? effectFromConfig(def.config) : undefined) : undefined
   if (!cfg) return null
   return (
