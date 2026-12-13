@@ -6,7 +6,7 @@ import { Avatar } from './ui'
 
 /** The bar above your name while you are in a call, plus voice errors. */
 export function VoiceBar({ voice, engine, channelName }: { voice: VoiceState; engine: VoiceEngine; channelName: string }) {
-  const [quality, setQuality] = useState<ShareQuality>('smooth')
+  const [quality, setQuality] = useState<ShareQuality>(engine.quality)
   const states = Object.values(voice.peers)
   const status =
     voice.status === 'joining' ? 'Joining…'
@@ -36,7 +36,7 @@ export function VoiceBar({ voice, engine, channelName }: { voice: VoiceState; en
           ) : (
             <div className="mt-1 space-y-1">
               <button className="btn w-full" disabled={voice.status !== 'joined'} title="Share your whole screen, one window (like Minecraft) or a browser tab" onClick={() => void engine.startShare(quality)}>🖥️ Share screen</button>
-              <select aria-label="Stream quality" className="input py-1 text-xs" value={quality} onChange={(e) => setQuality(e.target.value as ShareQuality)}>
+              <select aria-label="Stream quality" className="input py-1 text-xs" value={quality} onChange={(e) => { const q = e.target.value as ShareQuality; engine.quality = q; setQuality(q) }}>
                 {(Object.keys(SHARE_QUALITY) as ShareQuality[]).map((k) => <option key={k} value={k}>{SHARE_QUALITY[k].label}</option>)}
               </select>
             </div>
