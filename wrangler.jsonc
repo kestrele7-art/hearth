@@ -9,7 +9,7 @@
     "run_worker_first": ["/api/*"]
   },
   "vars": {
-    "VAPID_PUBLIC_KEY": "BIH7zN5wmfwT8hq4VqYVQwdmSAHeQpmopAMU4bwokXVjaK30x8Qdctz4W-xo3Rt7kM2x9pCM1wSvo8GamTDuuTA",
+    "VAPID_PUBLIC_KEY": "BGW0sC3aYO-hrL7nYaujPIVFgl0XSbY029HbL6ZpTeRuU2aQ2GzkMlDYoY3wJ6sj08wQ93-pe8wJLAn4fVn76Wo",
     "VAPID_SUBJECT": "mailto:gworleyak@outlook.com"
   },
   "keep_vars": true

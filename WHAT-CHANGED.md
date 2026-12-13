@@ -1,3 +1,13 @@
+# Update 6: community decorations from your own art
+
+In Shop > Community Shop > Create an item > Avatar Decoration, pick **My own art** and upload a
+PNG, GIF, animated PNG or animated WebP (square transparent canvas, 96 to 1024 px, max 3 MB).
+The art is drawn centered on the profile picture; the slider sets how wide your canvas is compared
+to the picture (the art in `wolf-decoration/` uses 1.50). The Colored ring option still works as before.
+
+Run `supabase/migration-006-art-decorations.sql` ONCE in the Supabase SQL Editor (after 004).
+Then redeploy the site. Nothing else changes.
+
 # Cheeto muncher v4 (complete project)
 
 Your WHOLE project with everything from before, plus:

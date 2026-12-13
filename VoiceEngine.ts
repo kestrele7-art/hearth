@@ -406,10 +406,7 @@ export class VoiceEngine {
 
   // ----- Screen sharing -----
   // Your screen travels over the same direct connections as your voice, one copy per person.
-  /** The quality chosen in the call bar (also used by the Share button in the top bar). */
-  quality: ShareQuality = 'smooth'
-
-  async startShare(quality: ShareQuality = this.quality) {
+  async startShare(quality: ShareQuality) {
     if (this.state.status !== 'joined' || this.screen) return
     if (!navigator.mediaDevices?.getDisplayMedia) {
       return this.set({ error: 'This browser cannot share your screen. Use Chrome, Edge or Firefox on a computer.' })

@@ -20,16 +20,7 @@ export type Status = 'online' | 'idle' | 'dnd' | 'invisible'
 export type Shown = 'online' | 'idle' | 'dnd' | 'offline'
 export type Visibility = 'public' | 'friends' | 'private'
 /** The look of a community-made item (checked again by the database). */
-export interface ItemConfig {
-  colors: string[]
-  anim?: string
-  emoji?: string
-  mode?: string
-  /** Uploaded art (decorations only): a path in the public 'decoration-art' bucket. */
-  image?: string
-  /** How wide the art canvas is compared to the profile picture (1 to 2). */
-  scale?: number
-}
+export interface ItemConfig { colors: string[]; anim?: string; emoji?: string; mode?: string }
 export interface ShopItem {
   id: string
   kind: 'decoration' | 'effect' | 'frame'

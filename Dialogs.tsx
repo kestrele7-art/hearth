@@ -2,7 +2,6 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { supabase } from '../lib/supabase'
 import { USERNAME_RE, attempt, check, errorText, resizeAvatar, resizeCover, serverArtUrl } from '../lib/util'
 import type { Channel, Profile, Server } from '../lib/types'
-import { disablePush, enablePush, pushState, sendTestPush, type PushState } from '../lib/push'
 import { playMessageSound, setSoundEnabled, soundEnabled } from '../lib/sound'
 import { Avatar, Modal } from './ui'
 
@@ -181,9 +180,6 @@ export function SettingsDialog({ profile, onClose, onSaved }: { profile: Profile
   const [password, setPassword] = useState('')
   const [note, setNote] = useState('')
   const [sound, setSound] = useState(soundEnabled())
-  const [push, setPush] = useState<PushState | null>(null)
-  const [pushNote, setPushNote] = useState('')
-  useEffect(() => { void pushState().then(setPush) }, [])
 
   const upload = (file: File | undefined) =>
     file &&
@@ -241,31 +237,6 @@ export function SettingsDialog({ profile, onClose, onSaved }: { profile: Profile
           <button className="link" disabled={!sound} onClick={() => playMessageSound(true)}>Test sound</button>
         </div>
         <p className="-mt-3 text-xs text-muted">Turn a single server's sound off with the 🔔 button at the top of that server. Do Not Disturb silences everything.</p>
-        <div className="space-y-1.5 rounded-lg border border-line p-3">
-          <div className="text-sm font-semibold">Push notifications (this device)</div>
-          {push === 'unsupported' && <p className="text-xs text-muted">This browser can't show push notifications. Try Chrome, Edge, Firefox or Safari.</p>}
-          {push === 'ios-install' && <p className="text-xs text-muted">On iPhone/iPad: tap the Share button in Safari, choose "Add to Home Screen", open Cheeto muncher from your Home Screen, then come back here.</p>}
-          {push === 'denied' && <p className="text-xs text-muted">Notifications are blocked for this site. Allow them in your browser's site settings, then reload.</p>}
-          {(push === 'off' || push === 'on') && (
-            <>
-              <p className="text-xs text-muted">Get a banner for new messages even when the site is closed. Muted servers and Do Not Disturb stay silent.</p>
-              <div className="flex flex-wrap gap-2">
-                {push === 'off' ? (
-                  <button className="btn" onClick={() => void attempt(async () => { await enablePush(); setPush(await pushState()); setPushNote('Push notifications are on for this device.') })}>Turn on</button>
-                ) : (
-                  <>
-                    <button className="btn-ghost" onClick={() => void attempt(async () => { await disablePush(); setPush(await pushState()); setPushNote('Push notifications are off for this device.') })}>Turn off</button>
-                    <button className="btn-ghost" onClick={() => void attempt(async () => {
-                      const r = await sendTestPush()
-                      setPushNote(r === 'sent' ? 'Test sent. It should arrive in a few seconds.' : r === 'no-devices' ? 'No device is registered yet. Turn it off and on again.' : 'The server side is not set up yet. See the README (Push notifications).')
-                    })}>Send test</button>
-                  </>
-                )}
-              </div>
-            </>
-          )}
-          {pushNote && <p role="status" className="text-xs text-emerald-400">{pushNote}</p>}
-        </div>
         <button className="btn-ghost w-full" onClick={() => void supabase.auth.signOut()}>Log out</button>
       </div>
     </Modal>
