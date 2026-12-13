@@ -4,6 +4,7 @@ import { attempt, check, serverArtUrl } from '../lib/util'
 import { useMutedServers, useMyData, usePresence, useServerData } from '../hooks/useData'
 import { useLive } from '../hooks/useLive'
 import { playMessageSound, unlockAudioOnFirstTouch } from '../lib/sound'
+import { syncPush } from '../lib/push'
 import { useWallet } from '../hooks/useWallet'
 import { useVoice } from '../voice/useVoice'
 import type { Channel, Profile, Status } from '../lib/types'
@@ -62,6 +63,7 @@ export default function Home({ userId }: { userId: string }) {
     playMessageSound()
   }
   useEffect(() => unlockAudioOnFirstTouch(), [])
+  useEffect(() => void syncPush(), [userId])
 
   const data = useMyData(userId, (conversationId, authorId) => {
     const v = viewRef.current

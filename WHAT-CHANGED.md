@@ -21,6 +21,11 @@ Your WHOLE project with everything from before, plus:
   Pick a quality first: 720p 30fps (light), 1080p 30fps, or 1080p 60fps (games).
   No new SQL is needed for this.
 
+- Push notifications (phone + computer): a banner for new messages even when the site is
+  closed. Turn it on per device in Settings > Push notifications. Muted servers and Do Not
+  Disturb stay silent; if you are looking at the site, you just hear the ding instead.
+  This needs the one-time setup in "Push notifications setup" below.
+
 ## 1. Supabase (SQL Editor)
 Run `supabase/migration-004-status-mute-community.sql` ONCE (after 002 and 003, which you already ran).
 The "destructive operations" warning is harmless. Do the SQL first.
@@ -28,3 +33,16 @@ The "destructive operations" warning is harmless. Do the SQL first.
 ## 2. Deploy
 Copy everything into your repo folder (replace files), Commit, Push. Cloudflare rebuilds in
 about a minute. Then Ctrl+F5.
+
+## Push notifications setup (one time, about 10 minutes)
+1. On your computer (needs Node.js): open a terminal in the project folder and run
+   `node scripts/make-push-keys.mjs`. It prints 4 values.
+2. Cloudflare > Workers & Pages > your project > Settings > Variables and Secrets > add, for
+   Production: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY (Secret), VAPID_SUBJECT (your email as
+   mailto:you@example.com) and PUSH_SECRET (Secret). Then Deployments > Retry/redeploy so they apply.
+3. Supabase SQL Editor: run `supabase/migration-005-push.sql` once.
+4. Open `supabase/push-settings.sql`, put your real site address and the same PUSH_SECRET in it, run it.
+5. Push the new code to GitHub (Cloudflare rebuilds). Open the site > Settings > Push
+   notifications > Turn on > Send test.
+iPhone/iPad: Safari > Share > "Add to Home Screen", open the app from the Home Screen, THEN turn it on
+(Apple only allows push for Home Screen apps, iOS 16.4 or newer).
