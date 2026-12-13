@@ -1,5 +1,4 @@
 {
-  // The Worker's name MUST match the name in your Cloudflare dashboard.
   "name": "hearth",
   "main": "worker/index.ts",
   "compatibility_date": "2025-01-01",
@@ -7,9 +6,11 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    // Run the code below for /api/* instead of looking for a file with that name.
     "run_worker_first": ["/api/*"]
   },
-  // Keep the variables you added in the Cloudflare dashboard (VAPID_*, PUSH_SECRET, ...).
+  "vars": {
+    "VAPID_PUBLIC_KEY": "BN8fDxUIzeUDMtc1pH0_-JeD4pI_vzRaln1_SXQ142lKWDDMwAvl4LdGDKdGXiwJ4zj731kF1hxwF9-x-iakgC0",
+    "VAPID_SUBJECT": "mailto:gworleyak@outlook.com"
+  },
   "keep_vars": true
 }
