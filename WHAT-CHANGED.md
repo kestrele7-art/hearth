@@ -1,3 +1,7 @@
+# Update 9: friend request notifications
+
+A chime and a push notification when you get a friend request or someone accepts yours. Do Not Disturb stays silent. Run `supabase/migration-008-friend-push.sql` once (after 005), then redeploy.
+
 # Update 8: call join and leave sounds
 
 A rising "buh-doop" plays when you or someone in your call joins, and a falling one when they leave. No SQL needed, just redeploy.

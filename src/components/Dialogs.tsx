@@ -236,7 +236,7 @@ export function SettingsDialog({ profile, onClose, onSaved }: { profile: Profile
         <div className="flex items-center justify-between gap-3">
           <label className="flex cursor-pointer items-center gap-2 text-sm">
             <input type="checkbox" checked={sound} onChange={(e) => { setSound(e.target.checked); setSoundEnabled(e.target.checked); if (e.target.checked) playMessageSound(true) }} />
-            Message sound
+            Message and friend request sounds
           </label>
           <button className="link" disabled={!sound} onClick={() => playMessageSound(true)}>Test sound</button>
           <button className="link" onClick={() => playCallSound('join')}>Test join</button>
@@ -250,7 +250,7 @@ export function SettingsDialog({ profile, onClose, onSaved }: { profile: Profile
           {push === 'denied' && <p className="text-xs text-muted">Notifications are blocked for this site. Allow them in your browser's site settings, then reload.</p>}
           {(push === 'off' || push === 'on') && (
             <>
-              <p className="text-xs text-muted">Get a banner for new messages even when the site is closed. Muted servers and Do Not Disturb stay silent.</p>
+              <p className="text-xs text-muted">Get a banner for new messages and friend requests even when the site is closed. Muted servers and Do Not Disturb stay silent.</p>
               <div className="flex flex-wrap gap-2">
                 {push === 'off' ? (
                   <button className="btn" onClick={() => void attempt(async () => { await enablePush(); setPush(await pushState()); setPushNote('Push notifications are on for this device.') })}>Turn on</button>

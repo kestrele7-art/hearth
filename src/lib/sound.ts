@@ -73,6 +73,29 @@ export function playMessageSound(force = false) {
   })
 }
 
+/** Friend request received or accepted: two soft bell notes, so it sounds different from a message. */
+export function playFriendSound() {
+  if (!soundEnabled()) return
+  const c = audio()
+  if (!c || c.state === 'closed') return
+  if (c.state === 'suspended') void c.resume()
+  const t0 = c.currentTime + 0.01
+  ;[880, 1174.66].forEach((freq, i) => {
+    // A5, D6
+    const t = t0 + i * 0.16
+    const osc = c.createOscillator()
+    const gain = c.createGain()
+    osc.type = 'sine'
+    osc.frequency.value = freq
+    gain.gain.setValueAtTime(0.0001, t)
+    gain.gain.exponentialRampToValueAtTime(0.25, t + 0.01)
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.5)
+    osc.connect(gain).connect(c.destination)
+    osc.start(t)
+    osc.stop(t + 0.55)
+  })
+}
+
 /** Voice call sounds: "buh-DOOP" (going up) when someone joins, "doo-BUH" (going down) when someone leaves. */
 export function playCallSound(kind: 'join' | 'leave') {
   const c = audio()

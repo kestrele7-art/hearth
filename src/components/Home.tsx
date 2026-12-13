@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase'
 import { attempt, check, serverArtUrl } from '../lib/util'
 import { useMutedServers, useMyData, usePresence, useServerData } from '../hooks/useData'
 import { useLive } from '../hooks/useLive'
-import { playMessageSound, unlockAudioOnFirstTouch } from '../lib/sound'
+import { playFriendSound, playMessageSound, unlockAudioOnFirstTouch } from '../lib/sound'
 import { syncPush } from '../lib/push'
 import { useWallet } from '../hooks/useWallet'
 import { useVoice } from '../voice/useVoice'
@@ -74,6 +74,22 @@ export default function Home({ userId }: { userId: string }) {
     setUnread((u) => new Set(u).add(conversationId))
     void data.conversations.reload()
   })
+  // Chime for a new friend request, or when someone accepts yours. Compares with the last
+  // list we saw, so nothing plays for what was already there when you opened the site.
+  const seenFriends = useRef<Map<string, string> | null>(null)
+  useEffect(() => {
+    if (!data.friends.loaded || data.friends.error) return
+    const before = seenFriends.current
+    const list = data.friends.data
+    seenFriends.current = new Map(list.map((f) => [f.id, f.status]))
+    if (!before || mineRef.current === 'dnd') return
+    const news = list.some((f) =>
+      f.status === 'pending'
+        ? f.addressee_id === userId && !before.has(f.id)
+        : f.requester_id === userId && before.get(f.id) === 'pending',
+    )
+    if (news) playFriendSound()
+  }, [data.friends.data, data.friends.loaded, data.friends.error, userId])
   const onServerMessage = (serverId: string, payload: Record<string, any>) => {
     if (payload.author_id === userId || mutedRef.current.has(serverId)) return
     ding(viewRef.current.serverId === serverId && openChannelRef.current === payload.channel_id)
