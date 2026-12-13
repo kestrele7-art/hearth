@@ -21,14 +21,22 @@ function sameSecret(a: string, b: string): boolean {
   return diff === 0
 }
 
+// Names of the required settings that the running Worker cannot see (empty or missing).
+function missingVars(env: Env): string[] {
+  const required = ['VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY', 'PUSH_SECRET'] as const
+  return required.filter((k) => !env[k] || !String(env[k]).trim())
+}
+
 export async function onRequestGet({ env }: { env: Env }) {
-  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY || !env.PUSH_SECRET) return json({ error: 'Push is not set up' }, 404)
+  const missing = missingVars(env)
+  if (missing.length) return json({ error: 'Push is not set up', missing }, 404)
   return json({ publicKey: env.VAPID_PUBLIC_KEY })
 }
 
 export async function onRequestPost({ request, env }: { request: Request; env: Env }) {
-  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY || !env.PUSH_SECRET) return json({ error: 'Push is not set up' }, 404)
-  if (!sameSecret(request.headers.get('x-push-secret') ?? '', env.PUSH_SECRET)) return json({ error: 'Not allowed' }, 401)
+  const missing = missingVars(env)
+  if (missing.length) return json({ error: 'Push is not set up', missing }, 404)
+  if (!sameSecret(request.headers.get('x-push-secret') ?? '', env.PUSH_SECRET!)) return json({ error: 'Not allowed' }, 401)
 
   let data: { subs?: Subscription[]; notification?: { title?: string; body?: string; url?: string; tag?: string } }
   try {
@@ -44,7 +52,7 @@ export async function onRequestPost({ request, env }: { request: Request; env: E
     url: typeof n.url === 'string' && n.url.startsWith('/') ? n.url : '/',
     tag: String(n.tag ?? 'message').slice(0, 64),
   }
-  const vapid = { publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY, subject: env.VAPID_SUBJECT || 'mailto:admin@example.com' }
+  const vapid = { publicKey: env.VAPID_PUBLIC_KEY!, privateKey: env.VAPID_PRIVATE_KEY!, subject: env.VAPID_SUBJECT || 'mailto:admin@example.com' }
 
   const results = await Promise.allSettled(subs.map((s) => sendPush(s, message, vapid)))
   const statuses = results.map((r) => (r.status === 'fulfilled' ? r.value : 0))
