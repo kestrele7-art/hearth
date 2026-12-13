@@ -1,3 +1,28 @@
+# Update 12: real Minecraft kill tracking
+
+1. Run `supabase/migration-011-minecraft-tracking.sql` once (after 010) and redeploy the website.
+2. On the computer that runs your Minecraft server, set up `minecraft-bridge/` (see its README.md, about 5 minutes).
+3. Players press **Link Minecraft** on the Quests page, then type `!link CODE` in Minecraft chat.
+
+Creeper quests are now counted from the game (no more +1 buttons on them). Only kills made after joining the quest count.
+
+# Update 11: Quests
+
+Run `supabase/migration-010-quests.sql` once (after 009), then redeploy. A new **Quests** tab appears next to Shop.
+
+- **Daily quest** (🍲 20): kill 20 creepers in Minecraft. Join it, tap +1 / +5 as you go, then claim.
+- **Community quest** (🍲 35): everyone who joins adds to ONE shared total of 50 creepers for the day. When it fills up, everyone who helped (at least 1) can claim.
+- Both reset at midnight UTC. Progress is on your honor (a website cannot see inside Minecraft).
+- Add or change quests in the list inside the SQL file and run it again.
+
+# Update 10: creator earnings, @mentions, typing indicator
+
+Run `supabase/migration-009-earnings-mentions-typing.sql` once (after 008), then redeploy.
+
+- **Creator earnings.** Creators now earn 80% of the price of every community item sold (the rest leaves the economy), and use their own items for free instead of paying themselves. Change the cut by editing `creator_cut` in the SQL (and `CREATOR_CUT_PERCENT` in `src/lib/util.ts`) and running the block again. Shop > **My items** shows total earned, sales per item, and recent sales with buyer names. Sales from before this update are not counted.
+- **@mentions.** Type `@` in any chat for a name picker (arrows, Enter or Tab, Esc). Mentioned names are highlighted, and messages that mention you get an amber stripe. Mentioned people still get a push (and an in-app ding) when they muted the server; Do Not Disturb stays silent.
+- **Typing indicator.** "Sam is typing…" above the message box, sent over a live channel, nothing stored. The database only lets people who can read that chat listen or send.
+
 # Update 9: friend request notifications
 
 A chime and a push notification when you get a friend request or someone accepts yours. Do Not Disturb stays silent. Run `supabase/migration-008-friend-push.sql` once (after 005), then redeploy.

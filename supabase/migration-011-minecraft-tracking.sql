@@ -12,6 +12,10 @@ begin;
 
 -- ---------- Server secret (made once, only the program on your server knows it)
 create table if not exists private.mc_config (key text primary key, value text not null);
+-- Nobody can read this from the website: no access for anon/authenticated, and no policies.
+-- Only the database functions below (which run with owner rights) can see it.
+alter table private.mc_config enable row level security;
+revoke all on private.mc_config from anon, authenticated;
 insert into private.mc_config (key, value)
 values ('secret', replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''))
 on conflict (key) do nothing;

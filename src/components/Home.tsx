@@ -14,11 +14,12 @@ import ChatView from './ChatView'
 import FriendsView from './FriendsView'
 import ProfileDialog from './ProfileDialog'
 import ShopView from './ShopView'
+import QuestsView from './QuestsView'
 import MembersSidebar from './MembersSidebar'
 import ScreenStage from './ScreenStage'
 import { VoiceBar, VoiceChannel } from './VoicePanel'
 
-type View = { serverId: string; channelId?: string } | { serverId: null; conversationId?: string; shop?: boolean }
+type View = { serverId: string; channelId?: string } | { serverId: null; conversationId?: string; shop?: boolean; quests?: boolean }
 type Dialog = 'add' | 'channel' | 'server' | 'settings' | null
 
 const STATUS_CHOICES: { value: Status; label: string; hint: string }[] = [
@@ -114,6 +115,7 @@ export default function Home({ userId }: { userId: string }) {
   const isOwner = server?.owner_id === userId
   const serverMuted = !!server && muted.has(server.id)
   const inShop = view.serverId === null && !!view.shop
+  const inQuests = view.serverId === null && !!view.quests
 
   // You were removed, or the server was deleted.
   useEffect(() => {
@@ -161,7 +163,7 @@ export default function Home({ userId }: { userId: string }) {
   }
 
   const requests = data.friends.data.filter((f) => f.status === 'pending' && f.addressee_id === userId).length
-  const title = server ? (channel ? `#${channel.name}` : server.name) : conversation ? `@${conversation.other.username}` : inShop ? 'Shop' : 'Friends'
+  const title = server ? (channel ? `#${channel.name}` : server.name) : conversation ? `@${conversation.other.username}` : inShop ? 'Shop' : inQuests ? 'Quests' : 'Friends'
   const loadError = data.profile.error || data.servers.error || data.friends.error || serverData.channels.error
 
   return (
@@ -231,12 +233,15 @@ export default function Home({ userId }: { userId: string }) {
               </>
             ) : (
               <>
-                <button className={`row ${!conversation && !inShop ? 'row-active' : ''}`} onClick={() => go({ serverId: null })}>
+                <button className={`row ${!conversation && !inShop && !inQuests ? 'row-active' : ''}`} onClick={() => go({ serverId: null })}>
                   <span aria-hidden>👥</span> Friends
                   {requests > 0 && <span className="ml-auto rounded-full bg-red-500 px-1.5 text-xs text-white">{requests}</span>}
                 </button>
                 <button className={`row ${inShop ? 'row-active' : ''}`} onClick={() => go({ serverId: null, shop: true })}>
                   <span aria-hidden>🛍️</span> Shop
+                </button>
+                <button className={`row ${inQuests ? 'row-active' : ''}`} onClick={() => go({ serverId: null, quests: true })}>
+                  <span aria-hidden>🎯</span> Quests
                 </button>
                 <h3 className="heading">Messages</h3>
                 {data.conversations.data.map((c) => (
@@ -325,6 +330,8 @@ export default function Home({ userId }: { userId: string }) {
           <ChatView key={conversation.id} userId={userId} people={dmPeople} onProfile={setProfileId} title={`@${conversation.other.username}`} source={{ table: 'direct_messages', column: 'conversation_id', id: conversation.id, topic: `user:${userId}`, event: 'dm' }} />
         ) : inShop ? (
           <ShopView userId={userId} me={me} credits={wallet.credits} onCredits={wallet.setCredits} onProfileChanged={() => { void data.profile.reload(); void serverData.members.reload() }} />
+        ) : inQuests ? (
+          <QuestsView credits={wallet.credits} onCredits={wallet.setCredits} />
         ) : (
           <FriendsView userId={userId} friends={data.friends.data} online={online} onMessage={openDm} onProfile={setProfileId} onChanged={() => void data.friends.reload()} />
         )}
