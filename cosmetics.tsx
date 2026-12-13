@@ -4,6 +4,7 @@
 import { useEffect, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { supabase } from './supabase'
 import type { ItemConfig } from './types'
+import { decorationArtUrl } from './util'
 
 export type CosmeticKind = 'decoration' | 'effect' | 'frame'
 
@@ -96,8 +97,20 @@ const rnd = (i: number, salt: number) => {
   return x - Math.floor(x)
 }
 
+/** A profile effect made from uploaded art (e.g. an animated aurora). Covers the whole card, behind the text. */
+function ArtEffect({ image }: { image: string }) {
+  const src = image.startsWith('blob:') ? image : decorationArtUrl(image) // blob: = preview before upload
+  return (
+    <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+      <img alt="" src={src} draggable={false} className="h-full w-full select-none object-cover" style={{ objectPosition: 'center top' }} />
+    </div>
+  )
+}
+
 export function ProfileEffect({ id, config }: { id?: string | null; config?: ItemConfig | null }) {
   const def = useCosmetic(id)
+  const raw = config ?? (def?.kind === 'effect' ? def.config : undefined)
+  if (raw && raw.image !== undefined) return raw.image ? <ArtEffect image={raw.image} /> : null // '' = nothing chosen yet
   const cfg = config ? effectFromConfig(config) : id ? EFFECTS[id] ?? (def?.kind === 'effect' ? effectFromConfig(def.config) : undefined) : undefined
   if (!cfg) return null
   return (
@@ -166,7 +179,27 @@ export const MODES = [['twinkle', 'Twinkle'], ['fall', 'Falling'], ['rise', 'Ris
 // A gradient needs at least two colors, so a single color is doubled.
 const palette = (c: ItemConfig) => (c.colors.length === 1 ? [c.colors[0], c.colors[0]] : c.colors)
 
+/**
+ * A decoration made from uploaded art. The art canvas is centered on the profile picture and is
+ * `scale` times as wide as it, so ears, wings, tails and so on can stick out past the edge.
+ */
+function artDecoration(c: ItemConfig, s: number): ReactNode {
+  const src = c.image!.startsWith('blob:') ? c.image! : decorationArtUrl(c.image!) // blob: = preview before upload
+  const size = s * Math.min(2, Math.max(1, c.scale ?? 1.5))
+  return (
+    <img
+      aria-hidden
+      alt=""
+      src={src}
+      draggable={false}
+      className="pointer-events-none absolute max-w-none select-none"
+      style={{ width: size, height: size, left: '50%', top: '50%', transform: 'translate(-50%, -50%)' }}
+    />
+  )
+}
+
 export function decorationFromConfig(c: ItemConfig, s: number): ReactNode {
+  if (c.image !== undefined) return c.image ? artDecoration(c, s) : null // '' = art mode, nothing chosen yet
   const colors = palette(c)
   const spin = c.anim === 'spin'
   const pulse = c.anim === 'pulse'

@@ -1,3 +1,7 @@
+# Update 8: call join and leave sounds
+
+A rising "buh-doop" plays when you or someone in your call joins, and a falling one when they leave. No SQL needed, just redeploy.
+
 # Update 7: profile effects from your own art
 
 Create an item > Profile Effect > My own art. Upload a transparent PNG/GIF/WebP (about 640x480, max 3 MB); it covers the profile card behind the text. Run `supabase/migration-007-art-effects.sql` once (after 006), then redeploy.

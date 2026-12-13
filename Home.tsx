@@ -4,6 +4,7 @@ import { attempt, check, serverArtUrl } from '../lib/util'
 import { useMutedServers, useMyData, usePresence, useServerData } from '../hooks/useData'
 import { useLive } from '../hooks/useLive'
 import { playMessageSound, unlockAudioOnFirstTouch } from '../lib/sound'
+import { syncPush } from '../lib/push'
 import { useWallet } from '../hooks/useWallet'
 import { useVoice } from '../voice/useVoice'
 import type { Channel, Profile, Status } from '../lib/types'
@@ -62,6 +63,7 @@ export default function Home({ userId }: { userId: string }) {
     playMessageSound()
   }
   useEffect(() => unlockAudioOnFirstTouch(), [])
+  useEffect(() => void syncPush(), [userId])
 
   const data = useMyData(userId, (conversationId, authorId) => {
     const v = viewRef.current
@@ -271,6 +273,15 @@ export default function Home({ userId }: { userId: string }) {
         <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-3">
           <button className="btn-ghost md:hidden" aria-label="Open menu" onClick={() => setDrawer('nav')}>☰</button>
           <h2 className="min-w-0 flex-1 truncate font-semibold">{title}</h2>
+          {voice.status === 'joined' && (
+            <button
+              className={voice.sharing ? 'btn-danger' : 'btn'} data-testid="share-button"
+              title={voice.sharing ? 'Stop sharing your screen' : 'Share your screen or a window with everyone in the call'}
+              onClick={() => void (voice.sharing ? engine.stopShare() : engine.startShare())}
+            >
+              {voice.sharing ? '⏹ Stop sharing' : '🖥️ Share screen'}
+            </button>
+          )}
           {server && (
             <button
               className="btn-ghost" aria-pressed={serverMuted} data-testid="server-bell"
