@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import { ART_TYPES, CREATOR_CUT_PERCENT, attempt, check, checkDecorationArt, checkEffectArt, creatorEarns, errorText } from '../lib/util'
-import { ANIMS, MODES, type CosmeticKind } from '../lib/cosmetics'
+import { ART_TYPES, CREATOR_CUT_PERCENT, attempt, check, checkDecorationArt, checkEffectArt, checkFrameArt, creatorEarns, errorText } from '../lib/util'
+import { ANIMS, MODES, decorationFromConfig, type CosmeticKind } from '../lib/cosmetics'
 import type { ItemConfig, Profile, ShopItem, Visibility } from '../lib/types'
-import { Modal } from './ui'
+import { Avatar, Modal } from './ui'
 import ItemPreview from './ItemPreview'
 
 export const VISIBILITY: { value: Visibility; label: string; hint: string }[] = [
@@ -140,7 +140,9 @@ function CreateItemDialog({ me, onClose, onDone }: { me: Profile | null; onClose
   const [fileInfo, setFileInfo] = useState<{ ext: 'png' | 'gif' | 'webp'; width: number; height: number } | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [scale, setScale] = useState(1.5)
-  const art = (kind === 'decoration' || kind === 'effect') && look === 'art'
+  const [offX, setOffX] = useState(0) // art decorations: move right (+) / down (+), as a fraction of the picture's width
+  const [offY, setOffY] = useState(0)
+  const art = look === 'art'
 
   useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl) }, [previewUrl])
 
@@ -148,7 +150,7 @@ function CreateItemDialog({ me, onClose, onDone }: { me: Profile | null; onClose
     if (!f) return
     setError('')
     try {
-      const info = kind === 'effect' ? await checkEffectArt(f) : await checkDecorationArt(f)
+      const info = kind === 'effect' ? await checkEffectArt(f) : kind === 'frame' ? await checkFrameArt(f) : await checkDecorationArt(f)
       setFile(f)
       setFileInfo(info)
       setPreviewUrl(URL.createObjectURL(f))
@@ -160,14 +162,18 @@ function CreateItemDialog({ me, onClose, onDone }: { me: Profile | null; onClose
   const changeKind = (k: CosmeticKind) => {
     setKind(k)
     setFile(null); setFileInfo(null); setPreviewUrl(null) // a file checked for one type may not fit another
+    setOffX(0); setOffY(0)
     setAnim(k === 'decoration' ? 'spin' : 'flow')
     if (k === 'effect') setColors((c) => c.slice(0, 1))
     else setColors((c) => (c.length < 2 ? DEFAULT_COLORS.slice(0, 2) : c))
   }
 
   const cleanEmoji = [...emoji.trim()].slice(0, 8).join('')
+  const round = (n: number, places = 100) => Math.round(n * places) / places
+  const artExtras = (): Partial<ItemConfig> =>
+    kind === 'decoration' ? { scale: round(scale), ...(offX !== 0 ? { x: round(offX, 1000) } : {}), ...(offY !== 0 ? { y: round(offY, 1000) } : {}) } : {}
   const config: ItemConfig =
-    art ? { colors: [], image: previewUrl ?? '', ...(kind === 'decoration' ? { scale } : {}) }
+    art ? { colors: [], image: previewUrl ?? '', ...artExtras() }
     : kind === 'decoration' ? { colors, anim, ...(cleanEmoji ? { emoji: cleanEmoji } : {}) }
     : kind === 'frame' ? { colors, anim }
     : { colors: colors.slice(0, 1), mode, ...(cleanEmoji ? { emoji: cleanEmoji } : {}) }
@@ -184,7 +190,7 @@ function CreateItemDialog({ me, onClose, onDone }: { me: Profile | null; onClose
         const up = await supabase.storage.from('decoration-art').upload(path, file, { contentType: file.type, cacheControl: '31536000' })
         if (up.error) throw new Error(up.error.message)
         uploaded = path
-        finalConfig = { colors: [], image: path, ...(kind === 'decoration' ? { scale: Math.round(scale * 100) / 100 } : {}) }
+        finalConfig = { colors: [], image: path, ...artExtras() }
       }
       check(await supabase.rpc('create_community_item', {
         item_kind: kind, item_name: name.trim(), item_price: price, item_visibility: visibility, item_config: finalConfig,
@@ -217,12 +223,10 @@ function CreateItemDialog({ me, onClose, onDone }: { me: Profile | null; onClose
           </select>
         </label>
 
-        {(kind === 'decoration' || kind === 'effect') && (
-          <div role="group" aria-label="How the decoration is made" className="grid grid-cols-2 gap-1 rounded-lg bg-rail p-1">
-            <button type="button" aria-pressed={look === 'ring'} className={look === 'ring' ? 'btn' : 'btn-ghost !bg-transparent'} onClick={() => setLook('ring')}>Colored ring</button>
-            <button type="button" aria-pressed={look === 'art'} className={look === 'art' ? 'btn' : 'btn-ghost !bg-transparent'} onClick={() => setLook('art')}>My own art</button>
-          </div>
-        )}
+        <div role="group" aria-label="How the item is made" className="grid grid-cols-2 gap-1 rounded-lg bg-rail p-1">
+          <button type="button" aria-pressed={look === 'ring'} className={look === 'ring' ? 'btn' : 'btn-ghost !bg-transparent'} onClick={() => setLook('ring')}>{kind === 'frame' ? 'Colored border' : 'Colored ring'}</button>
+          <button type="button" aria-pressed={look === 'art'} className={look === 'art' ? 'btn' : 'btn-ghost !bg-transparent'} onClick={() => setLook('art')}>My own art</button>
+        </div>
 
         <label className="block">
           <span className="label">Name</span>
@@ -238,15 +242,20 @@ function CreateItemDialog({ me, onClose, onDone }: { me: Profile | null; onClose
             <p className="text-xs text-muted">
               {kind === 'effect'
                 ? <>Use a <b>transparent</b> PNG, GIF or WebP, about 640×480, max 3 MB. It is stretched to cover the whole profile card, behind the text, so keep the lower part calm. Animated files keep moving.</>
+                : kind === 'frame'
+                ? <>Use a <b>transparent</b> PNG, GIF or WebP, max 3 MB, with the <b>middle left empty</b>. It is stretched over the whole profile card, on top, so draw your border around the edges. The card is roughly square (a bit taller when the profile has a lot on it), so a square canvas like 640×640 fits well. Animated files keep moving.</>
                 : <>Draw on a <b>square transparent canvas</b>, 256 to 512 px, max 3 MB. Leave the middle empty: your profile picture shows through there, and ears, wings or tails can reach past its edge. Animated GIFs, animated PNGs and animated WebPs keep moving.</>}
             </p>
-            {file && fileInfo && kind === 'effect' && <p className="text-xs text-muted">{file.name} · {fileInfo.width}×{fileInfo.height}</p>}
+            {file && fileInfo && kind !== 'decoration' && <p className="text-xs text-muted">{file.name} · {fileInfo.width}×{fileInfo.height}</p>}
             {file && fileInfo && kind === 'decoration' && (
-              <label className="block">
-                <span className="label">Canvas size vs. picture ({scale.toFixed(2)}×)</span>
-                <input type="range" min={1} max={2} step={0.05} value={scale} className="w-full" onChange={(e) => setScale(Number(e.target.value))} />
-                <span className="text-xs text-muted">{file.name} · {fileInfo.width}×{fileInfo.width}. Slide until the middle of your art lines up with the picture in the preview. Wider art needs a bigger number.</span>
-              </label>
+              <>
+                <label className="block">
+                  <span className="label">Canvas size vs. picture ({scale.toFixed(2)}×)</span>
+                  <input type="range" min={1} max={2} step={0.05} value={scale} className="w-full" onChange={(e) => setScale(Number(e.target.value))} />
+                  <span className="text-xs text-muted">{file.name} · {fileInfo.width}×{fileInfo.width}. Wider art needs a bigger number.</span>
+                </label>
+                <PositionPad me={me} config={config} offX={offX} offY={offY} onChange={(x, y) => { setOffX(x); setOffY(y) }} />
+              </>
             )}
           </div>
         )}
@@ -313,5 +322,69 @@ function CreateItemDialog({ me, onClose, onDone }: { me: Profile | null; onClose
         <button className="btn w-full" disabled={busy || name.trim().length < 2 || (art && !file)} onClick={() => void submit()}>Publish to Community Shop</button>
       </div>
     </Modal>
+  )
+}
+
+const clampOff = (n: number) => Math.min(0.5, Math.max(-0.5, n))
+
+/**
+ * Lets the creator move a decoration's art so it sits exactly on the profile picture:
+ * drag it, nudge it with the arrows, or type exact numbers. The dotted cross marks the picture's center.
+ */
+function PositionPad({ me, config, offX, offY, onChange }: { me: Profile | null; config: ItemConfig; offX: number; offY: number; onChange: (x: number, y: number) => void }) {
+  const AV = 96 // picture size in this pad, in pixels
+  const drag = useRef<{ px: number; py: number; x: number; y: number } | null>(null)
+  const set = (x: number, y: number) => onChange(Math.round(clampOff(x) * 1000) / 1000, Math.round(clampOff(y) * 1000) / 1000)
+  const nudge = (dx: number, dy: number) => set(offX + dx, offY + dy)
+  const STEP = 0.01 // 1% of the picture's width = about one pixel here
+
+  return (
+    <div className="space-y-2">
+      <span className="label">Position (drag the art, or use the arrows)</span>
+      <div
+        role="img"
+        aria-label="Position preview. Drag to move the art."
+        className="relative mx-auto flex h-60 w-60 cursor-grab touch-none items-center justify-center overflow-hidden rounded-xl bg-rail active:cursor-grabbing"
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId)
+          drag.current = { px: e.clientX, py: e.clientY, x: offX, y: offY }
+        }}
+        onPointerMove={(e) => {
+          const d = drag.current
+          if (d) set(d.x + (e.clientX - d.px) / AV, d.y + (e.clientY - d.py) / AV)
+        }}
+        onPointerUp={() => { drag.current = null }}
+        onPointerCancel={() => { drag.current = null }}
+      >
+        <span className="relative inline-block" style={{ width: AV, height: AV }}>
+          <Avatar user={me} size={AV} decoration={null} />
+          <span className="pointer-events-none absolute inset-0">{decorationFromConfig(config, AV)}</span>
+        </span>
+        <span aria-hidden className="pointer-events-none absolute left-0 right-0 top-1/2 border-t border-dashed border-white/40" />
+        <span aria-hidden className="pointer-events-none absolute bottom-0 top-0 left-1/2 border-l border-dashed border-white/40" />
+      </div>
+      <div className="grid grid-cols-[auto_1fr_1fr] items-center gap-2">
+        <div className="grid grid-cols-3 gap-1" role="group" aria-label="Nudge the art">
+          <span />
+          <button type="button" className="btn-ghost !px-2" aria-label="Move up" onClick={() => nudge(0, -STEP)}>▲</button>
+          <span />
+          <button type="button" className="btn-ghost !px-2" aria-label="Move left" onClick={() => nudge(-STEP, 0)}>◀</button>
+          <button type="button" className="btn-ghost !px-2" aria-label="Center the art" title="Center" onClick={() => set(0, 0)}>●</button>
+          <button type="button" className="btn-ghost !px-2" aria-label="Move right" onClick={() => nudge(STEP, 0)}>▶</button>
+          <span />
+          <button type="button" className="btn-ghost !px-2" aria-label="Move down" onClick={() => nudge(0, STEP)}>▼</button>
+          <span />
+        </div>
+        <label className="block">
+          <span className="label">Left / right (%)</span>
+          <input className="input" type="number" step={0.5} min={-50} max={50} aria-label="Horizontal position in percent" value={Math.round(offX * 1000) / 10} onChange={(e) => set((Number(e.target.value) || 0) / 100, offY)} />
+        </label>
+        <label className="block">
+          <span className="label">Up / down (%)</span>
+          <input className="input" type="number" step={0.5} min={-50} max={50} aria-label="Vertical position in percent" value={Math.round(offY * 1000) / 10} onChange={(e) => set(offX, (Number(e.target.value) || 0) / 100)} />
+        </label>
+      </div>
+      <p className="text-xs text-muted">Positive numbers move the art right / down. The dotted cross is the center of the picture. Press ● to reset to centered.</p>
+    </div>
   )
 }

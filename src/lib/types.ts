@@ -25,10 +25,13 @@ export interface ItemConfig {
   anim?: string
   emoji?: string
   mode?: string
-  /** Uploaded art (decorations only): a path in the public 'decoration-art' bucket. */
+  /** Uploaded art (decorations, effects and frames): a path in the public 'decoration-art' bucket. */
   image?: string
-  /** How wide the art canvas is compared to the profile picture (1 to 2). */
+  /** How wide the art canvas is compared to the profile picture (1 to 2). Decorations only. */
   scale?: number
+  /** Moves decoration art right (+x) / down (+y) by this fraction of the picture's width (-0.5 to 0.5). */
+  x?: number
+  y?: number
 }
 export interface ShopItem {
   id: string

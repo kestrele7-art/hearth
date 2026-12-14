@@ -153,6 +153,27 @@ export const FRAMES: Record<string, { name: string; style: CSSProperties }> = {
 /** Wraps a card in the chosen frame (or a plain thin border if none). */
 export function Frame({ id, config, children, className = '' }: { id?: string | null; config?: ItemConfig | null; children: ReactNode; className?: string }) {
   const def = useCosmetic(id)
+  const raw = config ?? (def?.kind === 'frame' ? def.config : undefined)
+  if (raw && raw.image !== undefined) {
+    // A frame made from uploaded art: the picture is drawn over the whole card, on top of the content.
+    // While nothing is chosen yet ('') we show the plain border.
+    if (raw.image) {
+      const src = raw.image.startsWith('blob:') ? raw.image : decorationArtUrl(raw.image) // blob: = preview before upload
+      return (
+        <div className={`relative rounded-2xl ${className}`}>
+          {children}
+          <img
+            aria-hidden
+            alt=""
+            src={src}
+            draggable={false}
+            className="pointer-events-none absolute inset-0 h-full w-full select-none"
+            style={{ objectFit: 'fill' }}
+          />
+        </div>
+      )
+    }
+  }
   const style = config ? frameFromConfig(config) : id ? FRAMES[id]?.style ?? (def?.kind === 'frame' ? frameFromConfig(def.config) : undefined) : undefined
   return (
     <div className={`h-anim rounded-2xl ${className}`} style={style ? { padding: 3, ...style } : { padding: 1, background: 'var(--color-line)' }}>
@@ -186,6 +207,9 @@ const palette = (c: ItemConfig) => (c.colors.length === 1 ? [c.colors[0], c.colo
 function artDecoration(c: ItemConfig, s: number): ReactNode {
   const src = c.image!.startsWith('blob:') ? c.image! : decorationArtUrl(c.image!) // blob: = preview before upload
   const size = s * Math.min(2, Math.max(1, c.scale ?? 1.5))
+  // x / y nudge the art from the center, as a fraction of the picture's width (right / down = positive).
+  const dx = s * Math.min(0.5, Math.max(-0.5, c.x ?? 0))
+  const dy = s * Math.min(0.5, Math.max(-0.5, c.y ?? 0))
   return (
     <img
       aria-hidden
@@ -193,7 +217,7 @@ function artDecoration(c: ItemConfig, s: number): ReactNode {
       src={src}
       draggable={false}
       className="pointer-events-none absolute max-w-none select-none"
-      style={{ width: size, height: size, left: '50%', top: '50%', transform: 'translate(-50%, -50%)' }}
+      style={{ width: size, height: size, left: '50%', top: '50%', transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))` }}
     />
   )
 }
@@ -219,6 +243,7 @@ export function decorationFromConfig(c: ItemConfig, s: number): ReactNode {
 }
 
 export function frameFromConfig(c: ItemConfig): CSSProperties {
+  if (c.colors.length === 0) return { background: 'var(--color-line)' } // art frame with no file yet
   const colors = palette(c)
   const flow = c.anim === 'flow'
   return {

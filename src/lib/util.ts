@@ -121,6 +121,19 @@ export async function checkEffectArt(file: File) {
   return info
 }
 
+/**
+ * Same for a profile-frame overlay. It is stretched over the whole profile card (which is roughly
+ * square), so use a transparent canvas with the middle left empty. Any shape up to about 5:2 works, square is best.
+ */
+export async function checkFrameArt(file: File) {
+  const info = await readArt(file)
+  const { width, height } = info
+  if (Math.min(width, height) < 200) throw new Error('Too small. Use at least 200 px on the short side (something like 640×640 looks great).')
+  if (Math.max(width, height) > 1600) throw new Error('Too big. Use at most 1600 px on the long side.')
+  if (Math.max(width, height) / Math.min(width, height) > 2.5) throw new Error('Too stretched. Keep the shape between square and about 5:2.')
+  return info
+}
+
 /** Percent of a community item's price its creator earns per sale. Keep in step with `creator_cut` in migration-009. */
 export const CREATOR_CUT_PERCENT = 80
 export const creatorEarns = (price: number) => Math.floor((price * CREATOR_CUT_PERCENT) / 100)
