@@ -17,6 +17,8 @@ import ShopView from './ShopView'
 import QuestsView from './QuestsView'
 import MembersSidebar from './MembersSidebar'
 import ScreenStage from './ScreenStage'
+import MediaStage from './MediaStage'
+import { parseMediaCommand } from '../lib/media'
 import { VoiceBar, VoiceChannel } from './VoicePanel'
 
 type View = { serverId: string; channelId?: string } | { serverId: null; conversationId?: string; shop?: boolean; quests?: boolean }
@@ -101,6 +103,14 @@ export default function Home({ userId }: { userId: string }) {
   const server = data.servers.data.find((s) => s.id === view.serverId) ?? null
   const serverData = useServerData(server, () => void data.servers.reload())
   const { state: voice, engine } = useVoice()
+  /** "/music link", "/video link" and "/Mstop", typed in any chat while you are in a call. Null = a normal message. */
+  const mediaCommand = (text: string): string | null => {
+    const cmd = parseMediaCommand(text)
+    if (!cmd) return null
+    if (cmd.name === 'usage') return cmd.message
+    if (cmd.name === 'stop') return engine.stopMedia()
+    return engine.playMedia(cmd.kind, cmd.url)
+  }
   const wallet = useWallet(userId)
 
   const me = data.profile.data
@@ -254,7 +264,7 @@ export default function Home({ userId }: { userId: string }) {
               </>
             )}
           </div>
-          <VoiceBar voice={voice} engine={engine} channelName={voiceName.current} />
+          <VoiceBar voice={voice} engine={engine} channelName={voiceName.current} onCommand={mediaCommand} />
           <div className="flex items-center gap-2 bg-rail/70 p-2">
             <button className="cursor-pointer" aria-label="My profile" onClick={() => setProfileId(userId)}><Avatar user={me} status={presence.myShown} speaking={!!voice.speaking[userId]} /></button>
             <div className="relative min-w-0 flex-1">
@@ -319,15 +329,16 @@ export default function Home({ userId }: { userId: string }) {
           {server && <button className="btn-ghost lg:hidden" onClick={() => setDrawer('members')}>Members</button>}
         </header>
         <ScreenStage voice={voice} userId={userId} names={(id) => nameCache.current.get(id) ?? 'Someone'} onStop={() => void engine.stopShare()} />
+        <MediaStage media={voice.media} names={(id) => nameCache.current.get(id) ?? 'Someone'} onStop={() => void engine.stopMedia()} />
         {loadError && <p role="alert" className="bg-red-950/60 p-2 text-center text-sm text-red-200">Could not load data: {loadError}</p>}
         {server ? (
           channel ? (
-            <ChatView key={channel.id} userId={userId} people={members} onProfile={setProfileId} title={`#${channel.name}`} source={{ table: 'messages', column: 'channel_id', id: channel.id, topic: `server:${server.id}`, event: 'message' }} />
+            <ChatView key={channel.id} userId={userId} people={members} onProfile={setProfileId} onCommand={mediaCommand} title={`#${channel.name}`} source={{ table: 'messages', column: 'channel_id', id: channel.id, topic: `server:${server.id}`, event: 'message' }} />
           ) : (
             <p className="p-8 text-center text-muted">{serverData.channels.loaded ? 'No text channels yet.' : 'Loading…'}</p>
           )
         ) : conversation ? (
-          <ChatView key={conversation.id} userId={userId} people={dmPeople} onProfile={setProfileId} title={`@${conversation.other.username}`} source={{ table: 'direct_messages', column: 'conversation_id', id: conversation.id, topic: `user:${userId}`, event: 'dm' }} />
+          <ChatView key={conversation.id} userId={userId} people={dmPeople} onProfile={setProfileId} onCommand={mediaCommand} title={`@${conversation.other.username}`} source={{ table: 'direct_messages', column: 'conversation_id', id: conversation.id, topic: `user:${userId}`, event: 'dm' }} />
         ) : inShop ? (
           <ShopView userId={userId} me={me} credits={wallet.credits} onCredits={wallet.setCredits} onProfileChanged={() => { void data.profile.reload(); void serverData.members.reload() }} />
         ) : inQuests ? (

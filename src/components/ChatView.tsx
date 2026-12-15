@@ -30,18 +30,21 @@ function merge(list: Message[], incoming: Message[]) {
   return [...map.values()].sort(byTime)
 }
 
-export default function ChatView({ source, userId, title, people, onProfile }: {
+export default function ChatView({ source, userId, title, people, onProfile, onCommand }: {
   source: ChatSource
   userId: string
   title: string
   /** Everyone in this chat (including you): used for @mentions and "is typing". */
   people: Profile[]
   onProfile?: (userId: string) => void
+  /** Chat commands like "/video <link>" while in a call. Returns null if the text is a normal message, otherwise a note to show ('' = nothing to say). */
+  onCommand?: (text: string) => string | null
 }) {
   const [messages, setMessages] = useState<Message[]>([])
   const [hasOlder, setHasOlder] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null)
@@ -179,6 +182,18 @@ export default function ChatView({ source, userId, title, people, onProfile }: {
   const send = async () => {
     const content = draft.trim()
     if ((!content && !pending) || sending) return
+    // "/music link", "/video link" and "/Mstop" run the shared player instead of posting a message.
+    if (content.startsWith('/') && !pending && onCommand) {
+      const note = onCommand(content)
+      if (note !== null) {
+        setDraft('')
+        setMention(null)
+        setError('')
+        setNotice(note)
+        resetTyping()
+        return
+      }
+    }
     if (content.length > MAX_MESSAGE) return setError(`Messages can be at most ${MAX_MESSAGE} characters.`)
     setSending(true)
     setError('')
@@ -294,6 +309,7 @@ export default function ChatView({ source, userId, title, people, onProfile }: {
         })}
       </div>
       {error && <p role="alert" className="px-4 pb-1 text-sm text-red-400">{error}</p>}
+      {notice && <p role="status" className="px-4 pb-1 text-sm text-amber-300">{notice}</p>}
       {pending && (
         <div className="mx-3 mb-1 flex items-center gap-3 rounded-md bg-raised p-2">
           <img src={pending.preview} alt="Image to send" className="h-16 w-16 rounded object-cover" />
@@ -335,6 +351,7 @@ export default function ChatView({ source, userId, title, people, onProfile }: {
           placeholder={`Message ${title}`} value={draft}
           onChange={(e) => {
             setDraft(e.target.value)
+            setNotice('')
             updateMention(e.target.value, e.target.selectionStart)
             if (e.target.value.trim()) notifyTyping()
           }}

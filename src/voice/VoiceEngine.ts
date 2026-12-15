@@ -5,6 +5,7 @@ import { supabase } from '../lib/supabase'
 import { errorText } from '../lib/util'
 import { listen } from '../hooks/useLive'
 import { playCallSound } from '../lib/sound'
+import { MAX_OFFSET_SECONDS, resolveMedia, type MediaKind, type MediaSource } from '../lib/media'
 import type { VoiceParticipant } from '../lib/types'
 
 export type PeerState = 'connecting' | 'connected' | 'failed'
@@ -23,6 +24,20 @@ export interface VoiceState {
   sharing: boolean
   /** screens you can watch: everyone in your call who is sharing (and your own, for the preview) */
   screens: Record<string, MediaStream>
+  /** the song or video everyone in the call is playing together (/music, /video), if any */
+  media: MediaInfo | null
+}
+
+/** A song or video being played together. Every computer plays it on its own, starting at the same moment. */
+export interface MediaInfo {
+  id: string
+  kind: MediaKind
+  url: string
+  source: MediaSource
+  /** who started it */
+  by: string
+  /** when it started, on THIS computer's clock (clocks differ between computers, so only "how far in" is ever sent) */
+  startedAt: number
 }
 
 /** Screen share quality. Every viewer gets their own copy of your stream, so bigger = more upload. */
@@ -34,7 +49,7 @@ export const SHARE_QUALITY: Record<ShareQuality, { label: string; w: number; h: 
 }
 
 const idle: VoiceState = {
-  channelId: null, serverId: null, status: 'idle', muted: false, peers: {}, error: '', audioBlocked: false, speaking: {}, sharing: false, screens: {},
+  channelId: null, serverId: null, status: 'idle', muted: false, peers: {}, error: '', audioBlocked: false, speaking: {}, sharing: false, screens: {}, media: null,
 }
 
 // "Is this person talking?" is decided by loudness. Raise SPEAK_LEVEL if background noise
@@ -70,6 +85,8 @@ type Signal =
   | { type: 'offer' | 'answer'; sdp: string }
   | { type: 'candidate'; candidate: RTCIceCandidateInit }
   | { type: 'share'; on: boolean }
+  | { type: 'media'; action: 'play'; id: string; kind: MediaKind; url: string; by: string; /** seconds since it started */ offset: number }
+  | { type: 'media'; action: 'stop'; id: string }
 
 const STUN: RTCIceServer[] = [{ urls: 'stun:stun.cloudflare.com:3478' }, { urls: 'stun:stun.l.google.com:19302' }]
 
@@ -99,6 +116,8 @@ export class VoiceEngine {
   private audioCtx: AudioContext | null = null
   private meters = new Map<string, Meter>()
   private meterTimer?: ReturnType<typeof setInterval>
+  /** Songs/videos that already ended or were replaced, so a late copy of the same message can't bring them back. */
+  private endedMedia = new Set<string>()
 
   constructor(private onChange: (s: VoiceState) => void) {}
 
@@ -230,6 +249,7 @@ export class VoiceEngine {
     })
     this.screen = null
     this.early = []
+    this.endedMedia.clear()
   }
 
   private async beat() {
@@ -320,6 +340,8 @@ export class VoiceEngine {
     }
     this.setPeerState(userId, 'connecting')
     this.arm(peer)
+    // Someone is joining while a movie is on: tell them what is playing and how far in it is.
+    this.sendMedia(peer)
     return peer
   }
 
@@ -359,6 +381,10 @@ export class VoiceEngine {
     if (toSession !== this.session || from === this.userId) return
     if (signal.type === 'share') {
       if (!signal.on) this.hideScreen(from)
+      return
+    }
+    if (signal.type === 'media') {
+      this.onMedia(signal)
       return
     }
     let peer = this.peers.get(from)
@@ -409,6 +435,68 @@ export class VoiceEngine {
     const screens = { ...this.state.screens }
     delete screens[userId]
     this.set({ peers, speaking, screens })
+  }
+
+  // ----- Watching / listening together (/music, /video, /Mstop) -----
+  // Nothing is streamed. We only tell everyone "play this link, N seconds in" through the same
+  // call messages that set up voice, and every computer plays the link itself.
+
+  /** Start a song or video for everyone in the call. Returns a message to show when it did not work ('' = started). */
+  playMedia(kind: MediaKind, rawUrl: string): string {
+    if (this.state.status !== 'joined') return 'Join a voice channel first, then try again.'
+    const r = resolveMedia(rawUrl)
+    if (!r.ok) return r.error
+    const media: MediaInfo = { id: crypto.randomUUID(), kind, url: r.url, source: r.source, by: this.userId, startedAt: Date.now() }
+    this.startMedia(media)
+    for (const peer of this.peers.values()) this.sendMedia(peer)
+    return ''
+  }
+
+  /** Stop whatever is playing, for everyone. Returns a message when there was nothing to stop. */
+  stopMedia(): string {
+    if (this.state.status !== 'joined') return 'You are not in a voice call.'
+    const media = this.state.media
+    if (!media) return 'Nothing is playing right now.'
+    this.endMedia(media.id)
+    for (const peer of this.peers.values()) this.send(peer, { type: 'media', action: 'stop', id: media.id })
+    return ''
+  }
+
+  private startMedia(media: MediaInfo) {
+    const old = this.state.media
+    if (old && old.id !== media.id) this.endedMedia.add(old.id) // replaced: its late messages must not come back
+    this.set({ media })
+  }
+
+  private endMedia(id: string) {
+    this.endedMedia.add(id)
+    if (this.endedMedia.size > 50) this.endedMedia.delete(this.endedMedia.values().next().value!)
+    if (this.state.media?.id === id) this.set({ media: null })
+  }
+
+  /** Tell one person what is playing and how far in it is (used for new starts and for people who join late). */
+  private sendMedia(peer: Peer) {
+    const m = this.state.media
+    if (!m) return
+    const offset = Math.max(0, (Date.now() - m.startedAt) / 1000)
+    this.send(peer, { type: 'media', action: 'play', id: m.id, kind: m.kind, url: m.url, by: m.by, offset })
+  }
+
+  /** A message from someone in the call. Nothing in it is trusted: the link is checked again here. */
+  private onMedia(signal: Signal & { type: 'media' }) {
+    if (typeof signal.id !== 'string' || signal.id.length === 0 || signal.id.length > 64) return
+    if (signal.action === 'stop') return this.endMedia(signal.id)
+    if (signal.action !== 'play') return
+    // Several people may all tell a newcomer about the same movie: the first message wins.
+    if (this.endedMedia.has(signal.id) || this.state.media?.id === signal.id) return
+    if ((signal.kind !== 'music' && signal.kind !== 'video') || typeof signal.url !== 'string') return
+    const r = resolveMedia(signal.url)
+    if (!r.ok) return
+    const offset = Math.min(Math.max(Number(signal.offset) || 0, 0), MAX_OFFSET_SECONDS)
+    this.startMedia({
+      id: signal.id, kind: signal.kind, url: r.url, source: r.source,
+      by: typeof signal.by === 'string' ? signal.by : '', startedAt: Date.now() - offset * 1000,
+    })
   }
 
   // ----- Screen sharing -----

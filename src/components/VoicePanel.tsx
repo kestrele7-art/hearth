@@ -5,8 +5,16 @@ import type { Member } from '../hooks/useData'
 import { Avatar } from './ui'
 
 /** The bar above your name while you are in a call, plus voice errors. */
-export function VoiceBar({ voice, engine, channelName }: { voice: VoiceState; engine: VoiceEngine; channelName: string }) {
+export function VoiceBar({ voice, engine, channelName, onCommand }: {
+  voice: VoiceState
+  engine: VoiceEngine
+  channelName: string
+  /** Runs a chat command such as "/video <link>". Returns null when the text is not a command, otherwise a message to show ('' = nothing to say). */
+  onCommand: (text: string) => string | null
+}) {
   const [quality, setQuality] = useState<ShareQuality>(engine.quality)
+  const [command, setCommand] = useState('')
+  const [note, setNote] = useState('')
   const states = Object.values(voice.peers)
   const status =
     voice.status === 'joining' ? 'Joining…'
@@ -31,6 +39,23 @@ export function VoiceBar({ voice, engine, channelName }: { voice: VoiceState; en
             <button className="btn-ghost flex-1" onClick={() => engine.toggleMute()}>{voice.muted ? '🔇 Unmute' : '🎙️ Mute'}</button>
             <button className="btn-danger flex-1" onClick={() => void engine.leave()}>Leave</button>
           </div>
+          <form
+            className="mt-1"
+            onSubmit={(e) => {
+              e.preventDefault()
+              const text = command.trim()
+              if (!text) return
+              const result = onCommand(text)
+              setNote(result ?? 'Start with /video, /music or /Mstop.')
+              if (result !== null) setCommand('')
+            }}
+          >
+            <input
+              className="input py-1 text-xs" aria-label="Play a video or music for the call" placeholder="/video or /music + link, /Mstop"
+              value={command} maxLength={2100} onChange={(e) => { setCommand(e.target.value); setNote('') }}
+            />
+            {note && <div role="status" className="mt-0.5 text-xs text-amber-300">{note}</div>}
+          </form>
           {voice.sharing ? (
             <button className="btn-danger mt-1 w-full" onClick={() => void engine.stopShare()}>⏹ Stop sharing</button>
           ) : (
