@@ -256,6 +256,8 @@ export class VoiceEngine {
     const session = this.session
     const { data, error } = await supabase.rpc('voice_heartbeat', { session, is_muted: this.state.muted })
     if (session !== this.session || this.state.status !== 'joined') return
+    // Counts time towards the DJ, Chilling and New Streamer badges. A failure here never matters to the call.
+    void supabase.rpc('badge_tick', { session, listening: !!this.state.media, sharing: this.state.sharing }).then(() => {}, () => {})
     if (!error && data === false) await this.fail('You were disconnected from voice (connection lost, removed, or joined somewhere else).')
   }
 
