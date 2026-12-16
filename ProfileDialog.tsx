@@ -4,6 +4,7 @@ import { attempt, check, errorText } from '../lib/util'
 import { Frame, ProfileEffect, cosmeticName, useCosmetic } from '../lib/cosmetics'
 import type { FullProfile, Profile, Shown } from '../lib/types'
 import { Avatar } from './ui'
+import Badges from './Badges'
 
 const DEFAULT_BANNER = '#6d5dfc'
 const FULL = 'id, username, avatar_path, bio, pronouns, banner_color, favorite_game, games, equipped_decoration, equipped_effect, equipped_frame, created_at'
@@ -65,6 +66,7 @@ export default function ProfileDialog({ userId, me, online, myShown, onClose, on
                 </div>
                 <h2 className="mt-3 text-xl font-bold">{profile.username}</h2>
                 {profile.pronouns && <p className="text-sm text-muted">{profile.pronouns}</p>}
+                <Badges userId={profile.id} mine={mine} />
 
                 <div className="mt-3 flex flex-wrap gap-2">
                   {mine ? (
