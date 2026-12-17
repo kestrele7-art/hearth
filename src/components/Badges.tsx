@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import { BADGES, BadgeIcon, type BadgeDef, type BadgeProgress } from '../lib/badges'
+import { BADGES, GROUPS, BadgeIcon, type BadgeDef, type BadgeProgress } from '../lib/badges'
 
 /** The row of badges on a profile card. On your own card you also choose which ones to show. */
 export default function Badges({ userId, mine }: { userId: string; mine: boolean }) {
@@ -65,34 +65,53 @@ export default function Badges({ userId, mine }: { userId: string; mine: boolean
           </ul>
         )}
         {mine && (
-          <button className="link" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          <button
+            className="link" aria-expanded={open}
+            onClick={() => {
+              // Opening the list counts towards a secret badge. A failure here never matters.
+              if (!open) void supabase.rpc('badge_event', { kind: 'badge_open' }).then(() => {}, () => {})
+              setOpen((o) => !o)
+            }}
+          >
             {open ? 'Done' : `Choose badges (${earned.size} of ${BADGES.length} unlocked)`}
           </button>
         )}
       </div>
 
       {open && (
-        <ul className="mt-2 space-y-1 rounded-xl bg-main p-2">
-          {BADGES.map((b) => {
-            const has = earned.has(b.id)
-            const on = has && shown.includes(b.id)
-            return (
-              <li key={b.id}>
-                <button
-                  className={`flex w-full items-center gap-3 rounded-lg p-2 text-left ${has ? 'cursor-pointer hover:bg-raised' : 'cursor-default'}`}
-                  disabled={!has || busy} aria-pressed={on} onClick={() => void toggle(b.id)}
-                >
-                  <span className={has ? '' : 'opacity-30 grayscale'}><BadgeIcon badge={b} size={28} /></span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-medium">{b.name}</span>
-                    <span className="block text-xs text-muted">{b.how}{!has && hint(b)}</span>
-                  </span>
-                  <span className={`text-xs ${on ? 'text-emerald-400' : 'text-muted'}`}>{on ? 'On profile' : has ? 'Show' : 'Locked'}</span>
-                </button>
-              </li>
-            )
-          })}
-        </ul>
+        <div className="mt-2 max-h-96 space-y-3 overflow-y-auto rounded-xl bg-main p-2">
+          {GROUPS.map((group) => (
+            <section key={group} aria-label={group}>
+              <h4 className="px-2 pb-1 text-xs font-semibold uppercase tracking-wide text-muted">{group}</h4>
+              <ul className="space-y-1">
+                {BADGES.filter((b) => b.group === group).map((b) => {
+                  const has = earned.has(b.id)
+                  const on = has && shown.includes(b.id)
+                  const hidden = !!b.secret && !has
+                  return (
+                    <li key={b.id}>
+                      <button
+                        className={`flex w-full items-center gap-3 rounded-lg p-2 text-left ${has ? 'cursor-pointer hover:bg-raised' : 'cursor-default'}`}
+                        disabled={!has || busy} aria-pressed={on} onClick={() => void toggle(b.id)}
+                      >
+                        {hidden ? (
+                          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-rail text-sm font-bold text-muted" aria-hidden>?</span>
+                        ) : (
+                          <span className={has ? '' : 'opacity-30 grayscale'}><BadgeIcon badge={b} size={28} /></span>
+                        )}
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-sm font-medium">{hidden ? '???' : b.name}</span>
+                          <span className="block text-xs text-muted">{hidden ? 'Secret badge. Figure out how to get it.' : <>{b.how}{!has && hint(b)}</>}</span>
+                        </span>
+                        <span className={`text-xs ${on ? 'text-emerald-400' : 'text-muted'}`}>{on ? 'On profile' : has ? 'Show' : 'Locked'}</span>
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            </section>
+          ))}
+        </div>
       )}
       {error && <p role="alert" className="mt-1 text-sm text-red-400">{error}</p>}
     </div>

@@ -28,6 +28,11 @@ export default function ShopView({ userId, me, credits, onCredits, onProfileChan
   const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
 
+  // Counts towards the Window Shopper badge.
+  useEffect(() => {
+    void supabase.rpc('badge_event', { kind: 'shop_visit' }).then(() => {}, () => {})
+  }, [])
+
   const load = useCallback(async () => {
     const [shop, mine, prof] = await Promise.all([
       supabase.from('shop_items').select('id, kind, name, price, creator_id, visibility, config, active, created_at, creator:profiles!shop_items_creator_id_fkey(username)').order('price'),

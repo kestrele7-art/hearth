@@ -451,6 +451,8 @@ export class VoiceEngine {
     const media: MediaInfo = { id: crypto.randomUUID(), kind, url: r.url, source: r.source, by: this.userId, startedAt: Date.now() }
     this.startMedia(media)
     for (const peer of this.peers.values()) this.sendMedia(peer)
+    // Counts towards the Jukebox Hero badge. A failure here never matters.
+    void supabase.rpc('badge_jukebox', { session: this.session }).then(() => {}, () => {})
     return ''
   }
 
