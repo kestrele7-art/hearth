@@ -36,6 +36,23 @@ export default function Badges({ userId, mine }: { userId: string; mine: boolean
   // Only badges still held are drawn, so a lost Soup Tycoon disappears by itself.
   const visible = BADGES.filter((b) => shown.includes(b.id) && earned.has(b.id))
 
+  // Konami code (secret badge) while the badge list is open.
+  useEffect(() => {
+    if (!open || !mine) return
+    const code = ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowLeft', 'ArrowRight', 'b', 'a']
+    let at = 0
+    const onKey = (e: KeyboardEvent) => {
+      const key = e.key.length === 1 ? e.key.toLowerCase() : e.key
+      at = key === code[at] ? at + 1 : key === code[0] ? 1 : 0
+      if (at === code.length) {
+        at = 0
+        void supabase.rpc('badge_event', { kind: 'konami' }).then(() => {}, () => {})
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, mine])
+
   const toggle = async (id: string) => {
     setBusy(true)
     setError('')

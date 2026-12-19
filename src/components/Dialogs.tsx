@@ -238,7 +238,7 @@ export function SettingsDialog({ profile, onClose, onSaved }: { profile: Profile
             <input type="checkbox" checked={sound} onChange={(e) => { setSound(e.target.checked); setSoundEnabled(e.target.checked); if (e.target.checked) playMessageSound(true) }} />
             Message and friend request sounds
           </label>
-          <button className="link" disabled={!sound} onClick={() => playMessageSound(true)}>Test sound</button>
+          <button className="link" disabled={!sound} onClick={() => { playMessageSound(true); void supabase.rpc('badge_event', { kind: 'sound_test' }).then(() => {}, () => {}) }}>Test sound</button>
           <button className="link" onClick={() => playCallSound('join')}>Test join</button>
           <button className="link" onClick={() => playCallSound('leave')}>Test leave</button>
         </div>

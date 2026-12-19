@@ -16,6 +16,8 @@ export function useWallet(userId: string) {
     const claim = async () => {
       // Streaks, account age and other "opened the site" badges. Never matters if it fails.
       void supabase.rpc('badge_checkin', { tz: -new Date().getTimezoneOffset() }).then(() => {}, () => {})
+      const installed = window.matchMedia('(display-mode: standalone)').matches || (navigator as unknown as { standalone?: boolean }).standalone === true
+      if (installed) void supabase.rpc('badge_event', { kind: 'installed' }).then(() => {}, () => {})
       const { data, error } = await supabase.rpc('claim_daily_soup')
       if (error) return console.warn('Soup credits:', error.message)
       const result = data as { claimed: boolean; amount: number; credits: number }

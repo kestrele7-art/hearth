@@ -452,7 +452,7 @@ export class VoiceEngine {
     this.startMedia(media)
     for (const peer of this.peers.values()) this.sendMedia(peer)
     // Counts towards the Jukebox Hero badge. A failure here never matters.
-    void supabase.rpc('badge_jukebox', { session: this.session }).then(() => {}, () => {})
+    void supabase.rpc('badge_jukebox', { session: this.session, track: r.url }).then(() => {}, () => {})
     return ''
   }
 

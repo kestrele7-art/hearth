@@ -136,6 +136,8 @@ export default function ChatView({ source, userId, title, people, onProfile, onC
       const rows = check(await query().lt('created_at', messages[0].created_at).order('created_at', { ascending: false }).limit(PAGE)) as unknown as Message[]
       setMessages((old) => merge(old, rows))
       setHasOlder(rows.length === PAGE)
+      // Reached the very first message of a server channel: counts towards a secret badge.
+      if (rows.length < PAGE && source.table === 'messages') void supabase.rpc('badge_event', { kind: 'archaeologist' }).then(() => {}, () => {})
     })
   }
 

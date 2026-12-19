@@ -5,10 +5,13 @@ export interface BadgeProgress {
   listen: number; alone: number; stream: number; messages: number; friends: number
   voice: number; jukebox: number; shop: number; mentions: number; streak: number; spotlight: number
   sold: number; made: number; spent: number; owned: number
+  images: number; links: number; questions: number; wardrobe: number; avatars: number; night: number; movie: number
+  peers: number; servers: number; published: number; freebies: number; patrons: number
+  soloClaims: number; teamClaims: number; creepers: number; gifted: number
 }
 
-export type Group = 'Chat' | 'Social' | 'Voice' | 'Shop' | 'Profile' | 'Habits' | 'Weekly' | 'Secret'
-export const GROUPS: Group[] = ['Chat', 'Social', 'Voice', 'Shop', 'Profile', 'Habits', 'Weekly', 'Secret']
+export type Group = 'Chat' | 'Social' | 'Voice' | 'Shop' | 'Quests' | 'Profile' | 'Habits' | 'Seasonal' | 'Weekly' | 'Secret'
+export const GROUPS: Group[] = ['Chat', 'Social', 'Voice', 'Shop', 'Quests', 'Profile', 'Habits', 'Seasonal', 'Weekly', 'Secret']
 
 export interface BadgeDef {
   id: string
@@ -22,6 +25,8 @@ export interface BadgeDef {
   progress?: { of: keyof BadgeProgress; goal: number; per?: number; unit: string }
   icon: React.ReactNode
 }
+
+import { MORE_BADGES } from './badges-more'
 
 const INK = '#1e1f22' // details cut into the icons
 
@@ -42,7 +47,7 @@ const Shield = ({ n }: { n: string }) => (
   </g>
 )
 
-export const BADGES: BadgeDef[] = [
+const BASE_BADGES: BadgeDef[] = [
   {
     id: 'dj', group: 'Voice', name: 'DJ', how: 'Listen for 1 hour in total with /music or /video.',
     progress: { of: 'listen', goal: 60, per: 60, unit: 'minutes' },
@@ -226,10 +231,13 @@ export const BADGES: BadgeDef[] = [
   { id: 'holiday_spirit', group: 'Secret', secret: true, name: 'Holiday Spirit', how: 'Open the site on Dec 25, Jan 1 or Oct 31.', icon: (<g><rect x="3" y="9" width="18" height="12" rx="1.500" fill="#ef4444" /><rect x="2" y="6" width="20" height="4.500" rx="1.500" fill="#f87171" /><rect x="10.500" y="6" width="3" height="15" fill="#fde047" /><path d="M12 6c-4-5-8 0-3 0zM12 6c4-5 8 0 3 0z" fill="#fde047" /></g>) },
   { id: 'day_one', group: 'Secret', secret: true, name: 'Day One', how: 'Be one of the first 10 accounts on the site.', icon: (<g><circle cx="12" cy="12" r="10" fill="#fbbf24" /><T y={17} size={14}>#1</T></g>) },
   { id: 'full_house', group: 'Secret', secret: true, name: 'Full House', how: 'Earn a milestone badge in all five of: messages, friends, login streak, voice hours and account age.', icon: (<g><rect x="2" y="5" width="11" height="15" rx="2" fill="#f5f5f4" transform="rotate(-12 7 12)" /><rect x="10" y="4" width="11" height="15" rx="2" fill="#fca5a5" transform="rotate(10 15 11)" /><T x={16} y={14} size={9} fill="#7f1d1d">A</T></g>) },
-  { id: 'completionist', group: 'Secret', secret: true, name: 'Completionist', how: 'Earn every badge that is not secret and not live.', icon: (<g><circle cx="12" cy="12" r="10" fill="#fbbf24" /><path d="M6.500 12.500l3.500 3.500 7.500-8" stroke={INK} strokeWidth="2.800" strokeLinecap="round" strokeLinejoin="round" fill="none" /></g>) },
+  { id: 'completionist', group: 'Secret', secret: true, name: 'Completionist', how: 'Earn every badge that is not secret, seasonal or live.', icon: (<g><circle cx="12" cy="12" r="10" fill="#fbbf24" /><path d="M6.500 12.500l3.500 3.500 7.500-8" stroke={INK} strokeWidth="2.800" strokeLinecap="round" strokeLinejoin="round" fill="none" /></g>) },
   { id: 'secret_collector', group: 'Secret', secret: true, name: 'Secret Collector', how: 'Earn 3 other secret badges.', icon: (<g fill="#fde047"><circle cx="7.500" cy="8" r="5" /><circle cx="7.500" cy="8" r="2" fill={INK} /><rect x="11" y="7" width="11" height="2.600" rx="1" /><rect x="17" y="9" width="2.600" height="4" /><rect x="13" y="9" width="2.600" height="3" /></g>) },
   { id: 'badge_hunter', group: 'Secret', secret: true, name: 'Badge Hunter', how: 'Open your badge list 50 times.', icon: (<g><circle cx="10" cy="10" r="7" fill="none" stroke="#a78bfa" strokeWidth="2.500" /><path d="M15.500 15.500L21 21" stroke="#a78bfa" strokeWidth="3" strokeLinecap="round" /><T x={10} y={13} size={9} fill="#a78bfa">?</T></g>) },
 ]
+
+/** Every badge, in the order they are listed. */
+export const BADGES: BadgeDef[] = [...BASE_BADGES, ...MORE_BADGES]
 
 export function BadgeIcon({ badge, size = 22 }: { badge: BadgeDef; size?: number }) {
   return <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden>{badge.icon}</svg>
