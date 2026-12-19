@@ -31,11 +31,6 @@ export default function Badges({ userId, mine }: { userId: string; mine: boolean
     }
   }, [userId, mine])
 
-  // Say why on your own profile; other people's profiles just show without badges.
-  if (!earned) return mine && error ? <p role="alert" className="mt-2 text-sm text-red-400">Badges could not load: {error}</p> : null
-  // Only badges still held are drawn, so a lost Soup Tycoon disappears by itself.
-  const visible = BADGES.filter((b) => shown.includes(b.id) && earned.has(b.id))
-
   // Konami code (secret badge) while the badge list is open.
   useEffect(() => {
     if (!open || !mine) return
@@ -52,6 +47,11 @@ export default function Badges({ userId, mine }: { userId: string; mine: boolean
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [open, mine])
+
+  // Say why on your own profile; other people's profiles just show without badges.
+  if (!earned) return mine && error ? <p role="alert" className="mt-2 text-sm text-red-400">Badges could not load: {error}</p> : null
+  // Only badges still held are drawn, so a lost Soup Tycoon disappears by itself.
+  const visible = BADGES.filter((b) => shown.includes(b.id) && earned.has(b.id))
 
   const toggle = async (id: string) => {
     setBusy(true)
