@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { supabase } from '../lib/supabase'
-import { attempt, check } from '../lib/util'
+import { attempt, check, errorText } from '../lib/util'
 import type { Friendship, Profile, Shown } from '../lib/types'
-import { Avatar } from './ui'
+import { Avatar, Modal } from './ui'
 
 interface Props {
   userId: string
@@ -11,10 +11,14 @@ interface Props {
   onMessage: (user: Profile) => void
   onProfile?: (userId: string) => void
   onChanged: () => void
+  /** Your Soup credits (null while loading) and a way to update them after a gift. */
+  credits?: number | null
+  onCredits?: (credits: number) => void
 }
 
-export default function FriendsView({ userId, friends, online, onMessage, onProfile, onChanged }: Props) {
+export default function FriendsView({ userId, friends, online, onMessage, onProfile, onChanged, credits, onCredits }: Props) {
   const [search, setSearch] = useState('')
+  const [gifting, setGifting] = useState<Profile | null>(null)
   const [results, setResults] = useState<Profile[]>([])
 
   useEffect(() => {
@@ -81,9 +85,65 @@ export default function FriendsView({ userId, friends, online, onMessage, onProf
       {accepted.map((f) => row(f.other, (
         <>
           <button className="btn-ghost" onClick={() => onMessage(f.other)}>Message</button>
+          <button className="btn-ghost" title={`Gift Soup credits to ${f.other.username}`} onClick={() => setGifting(f.other)}>🎁 Gift</button>
           <button className="link" onClick={() => confirm(`Remove ${f.other.username}?`) && call('remove_friendship', { friendship: f.id })}>Remove</button>
         </>
       ), online.get(f.other.id) ?? 'offline'))}
+      {gifting && <GiftDialog friend={gifting} credits={credits ?? null} onClose={() => setGifting(null)} onSent={(c) => onCredits?.(c)} />}
     </div>
+  )
+}
+
+const QUICK_GIFTS = [10, 25, 50, 100]
+
+/** Pick an amount and send Soup credits to a friend. The database checks friendship and balance. */
+function GiftDialog({ friend, credits, onClose, onSent }: { friend: Profile; credits: number | null; onClose: () => void; onSent: (credits: number) => void }) {
+  const [amount, setAmount] = useState('10')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [sent, setSent] = useState<number | null>(null)
+  const n = Number(amount)
+  const valid = Number.isInteger(n) && n >= 1 && n <= 500 && (credits === null || n <= credits)
+
+  const send = async () => {
+    if (!valid || busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const res = check(await supabase.rpc('gift_soup', { target: friend.id, gift_amount: n })) as { credits: number }
+      onSent(res.credits)
+      setSent(n)
+    } catch (e) {
+      setError(errorText(e))
+    }
+    setBusy(false)
+  }
+
+  return (
+    <Modal title={`Gift to ${friend.username}`} onClose={onClose}>
+      {sent !== null ? (
+        <div className="space-y-3 text-center">
+          <p className="text-3xl" aria-hidden>🎁</p>
+          <p className="text-sm">You gifted <span className="font-semibold text-amber-300">🍲 {sent}</span> to {friend.username}. They were told in your chat.</p>
+          <button className="btn w-full" onClick={onClose}>Done</button>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <p className="text-sm text-muted">Your balance: <span className="text-amber-300">🍲 {credits === null ? '…' : credits.toLocaleString()}</span></p>
+          <div className="flex gap-2">
+            {QUICK_GIFTS.map((q) => (
+              <button key={q} className={amount === String(q) ? 'btn' : 'btn-ghost'} disabled={credits !== null && q > credits} onClick={() => setAmount(String(q))}>{q}</button>
+            ))}
+          </div>
+          <div>
+            <label className="label" htmlFor="gift-amount">Amount (1 to 500)</label>
+            <input id="gift-amount" className="input" type="number" min={1} max={500} step={1} value={amount} onChange={(e) => setAmount(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void send()} />
+          </div>
+          {credits !== null && n > credits && <p className="text-xs text-red-400">You only have {credits.toLocaleString()} Soup credits.</p>}
+          {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+          <button className="btn w-full" disabled={!valid || busy} onClick={() => void send()}>{busy ? 'Sending…' : `Send 🍲 ${valid ? n : ''}`}</button>
+        </div>
+      )}
+    </Modal>
   )
 }

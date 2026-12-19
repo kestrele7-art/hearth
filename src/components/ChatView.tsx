@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
 import { supabase } from '../lib/supabase'
-import { CHAT_IMAGE_TYPES, MAX_MESSAGE, attempt, check, errorText, formatTime, prepareChatImage } from '../lib/util'
+import { CHAT_IMAGE_TYPES, CHAT_MEDIA_TYPES, MAX_MESSAGE, attempt, check, errorText, formatTime, prepareChatImage, prepareChatMedia } from '../lib/util'
 import { useLive } from '../hooks/useLive'
 import { useTyping } from '../hooks/useTyping'
 import { mentionAtCaret, renderMentions } from '../lib/mentions'
@@ -48,7 +48,9 @@ export default function ChatView({ source, userId, title, people, onProfile, onC
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null)
-  const [pending, setPending] = useState<{ file: File; preview: string } | null>(null)
+  const [pending, setPending] = useState<{ file: File; preview: string; kind: 'image' | 'audio' | 'video' } | null>(null)
+  const [recording, setRecording] = useState<{ recorder: MediaRecorder; seconds: number } | null>(null)
+  const recordingRef = useRef<{ recorder: MediaRecorder; stream: MediaStream; cancelled: boolean } | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const stickToBottom = useRef(true)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -150,14 +152,72 @@ export default function ChatView({ source, userId, title, people, onProfile, onC
 
   const pickImage = (file: File | undefined) => {
     if (!file) return
-    if (!CHAT_IMAGE_TYPES.includes(file.type)) return setError('Use a PNG, JPG, WebP or GIF image.')
-    if (file.size > 25 * 1024 * 1024) return setError('That image is too big (25 MB max).')
+    const type = file.type.split(';')[0]
+    const kind = CHAT_IMAGE_TYPES.includes(type) ? 'image' : type.startsWith('audio/') && CHAT_MEDIA_TYPES.includes(type) ? 'audio' : type.startsWith('video/') && CHAT_MEDIA_TYPES.includes(type) ? 'video' : null
+    if (!kind) return setError('Use a picture (PNG, JPG, WebP, GIF), a video (MP4, WebM, MOV) or a sound (MP3, M4A, OGG, WAV).')
+    if (kind === 'image' && file.size > 25 * 1024 * 1024) return setError('That image is too big (25 MB max).')
+    if (kind !== 'image' && file.size > 50 * 1024 * 1024) return setError('That file is too big (50 MB max).')
     setError('')
     setPending((old) => {
       if (old) URL.revokeObjectURL(old.preview)
-      return { file, preview: URL.createObjectURL(file) }
+      return { file, preview: URL.createObjectURL(file), kind }
     })
   }
+  // ---- Voice messages: record from the microphone, then it appears as an attachment you can check before sending.
+  const stopTracks = () => {
+    recordingRef.current?.stream.getTracks().forEach((t) => t.stop())
+  }
+  const startRecording = async () => {
+    if (recordingRef.current) return
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') return setError('Voice recording is not supported in this browser.')
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'].find((m) => MediaRecorder.isTypeSupported(m))
+      const recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined)
+      const chunks: Blob[] = []
+      const state = { recorder, stream, cancelled: false }
+      recordingRef.current = state
+      recorder.ondataavailable = (e) => e.data.size > 0 && chunks.push(e.data)
+      recorder.onstop = () => {
+        stopTracks()
+        recordingRef.current = null
+        setRecording(null)
+        if (state.cancelled || chunks.length === 0) return
+        const type = (recorder.mimeType || mime || 'audio/webm').split(';')[0]
+        const ext = type === 'audio/mp4' ? 'm4a' : type === 'audio/ogg' ? 'ogg' : 'weba'
+        pickImage(new File(chunks, `voice-message.${ext}`, { type }))
+      }
+      recorder.start()
+      setError('')
+      setRecording({ recorder, seconds: 0 })
+    } catch {
+      setError('Could not use your microphone. Check that the browser is allowed to use it.')
+    }
+  }
+  const stopRecording = (cancel = false) => {
+    const r = recordingRef.current
+    if (!r) return
+    r.cancelled = cancel
+    if (r.recorder.state !== 'inactive') r.recorder.stop()
+  }
+  useEffect(() => {
+    if (!recording) return
+    const timer = setInterval(() => {
+      setRecording((r) => (r ? { ...r, seconds: r.seconds + 1 } : r))
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [!!recording])
+  useEffect(() => {
+    if (recording && recording.seconds >= 300) stopRecording() // five minutes is plenty
+  }, [recording?.seconds])
+  useEffect(() => () => {
+    if (recordingRef.current) {
+      recordingRef.current.cancelled = true
+      if (recordingRef.current.recorder.state !== 'inactive') recordingRef.current.recorder.stop()
+      stopTracks()
+    }
+  }, [])
+
   const clearPending = () =>
     setPending((old) => {
       if (old) URL.revokeObjectURL(old.preview)
@@ -165,14 +225,14 @@ export default function ChatView({ source, userId, title, people, onProfile, onC
     })
 
   const onPaste = (e: ClipboardEvent) => {
-    const file = [...e.clipboardData.files].find((f) => f.type.startsWith('image/'))
+    const file = [...e.clipboardData.files].find((f) => /^(image|audio|video)\//.test(f.type))
     if (file) {
       e.preventDefault()
       pickImage(file)
     }
   }
   const onDrop = (e: DragEvent) => {
-    const file = [...e.dataTransfer.files].find((f) => f.type.startsWith('image/'))
+    const file = [...e.dataTransfer.files].find((f) => /^(image|audio|video)\//.test(f.type))
     if (file) {
       e.preventDefault()
       pickImage(file)
@@ -200,7 +260,7 @@ export default function ChatView({ source, userId, title, people, onProfile, onC
     let uploaded: string | null = null
     try {
       if (pending) {
-        const img = await prepareChatImage(pending.file)
+        const img = pending.kind === 'image' ? await prepareChatImage(pending.file) : prepareChatMedia(pending.file)
         const path = `${source.id}/${crypto.randomUUID()}.${img.ext}`
         const up = await supabase.storage.from('chat-images').upload(path, img.blob, { contentType: img.type })
         if (up.error) throw new Error(up.error.message)
@@ -312,8 +372,10 @@ export default function ChatView({ source, userId, title, people, onProfile, onC
       {notice && <p role="status" className="px-4 pb-1 text-sm text-amber-300">{notice}</p>}
       {pending && (
         <div className="mx-3 mb-1 flex items-center gap-3 rounded-md bg-raised p-2">
-          <img src={pending.preview} alt="Image to send" className="h-16 w-16 rounded object-cover" />
-          <span className="min-w-0 flex-1 truncate text-xs text-muted">{pending.file.name || 'Pasted image'}</span>
+          {pending.kind === 'image' && <img src={pending.preview} alt="Image to send" className="h-16 w-16 rounded object-cover" />}
+          {pending.kind === 'video' && <video src={pending.preview} controls playsInline preload="metadata" aria-label="Video to send" className="h-16 w-28 rounded bg-black object-cover" />}
+          {pending.kind === 'audio' && <audio src={pending.preview} controls preload="metadata" aria-label="Sound to send" className="h-10 w-64 max-w-[60%]" />}
+          <span className="min-w-0 flex-1 truncate text-xs text-muted">{pending.file.name || 'Pasted file'}</span>
           <button className="link" onClick={clearPending}>Remove</button>
         </div>
       )}
@@ -338,13 +400,21 @@ export default function ChatView({ source, userId, title, people, onProfile, onC
           </div>
         )}
         <input
-          ref={fileInput} type="file" accept={CHAT_IMAGE_TYPES.join(',')} className="hidden" aria-label="Attach image"
+          ref={fileInput} type="file" accept={[...CHAT_IMAGE_TYPES, ...CHAT_MEDIA_TYPES].join(',')} className="hidden" aria-label="Attach image"
           onChange={(e) => {
             pickImage(e.target.files?.[0])
             e.target.value = '' // lets you pick the same file again
           }}
         />
-        <button className="btn-ghost" title="Attach an image (or paste / drag one in)" aria-label="Attach image" onClick={() => fileInput.current?.click()}>📎</button>
+        <button className="btn-ghost" title="Attach a picture, video or sound (or paste / drag one in)" aria-label="Attach image" onClick={() => fileInput.current?.click()}>📎</button>
+        {recording ? (
+          <>
+            <button className="btn-danger" title="Stop and review your voice message" aria-label="Stop recording" onClick={() => stopRecording()}>⏹ {Math.floor(recording.seconds / 60)}:{String(recording.seconds % 60).padStart(2, '0')}</button>
+            <button className="btn-ghost" title="Throw this recording away" aria-label="Cancel recording" onClick={() => stopRecording(true)}>✕</button>
+          </>
+        ) : (
+          <button className="btn-ghost" title="Record a voice message" aria-label="Record voice message" disabled={!!pending} onClick={() => void startRecording()}>🎤</button>
+        )}
         <textarea
           ref={textarea}
           className="input max-h-40 resize-none bg-raised" rows={1} maxLength={MAX_MESSAGE} aria-label="Message"

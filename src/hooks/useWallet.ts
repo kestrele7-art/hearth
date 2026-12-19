@@ -35,5 +35,10 @@ export function useWallet(userId: string) {
   }, [earned])
 
   const dismiss = useCallback(() => setEarned(0), [])
-  return { credits, earned, dismiss, setCredits }
+  /** Re-reads your balance (e.g. when a friend gifts you credits). Never pays a second daily bonus. */
+  const refresh = useCallback(async () => {
+    const { data, error } = await supabase.rpc('claim_daily_soup')
+    if (!error) setCredits((data as { credits: number }).credits)
+  }, [])
+  return { credits, earned, dismiss, setCredits, refresh }
 }

@@ -81,6 +81,42 @@ export async function prepareChatImage(file: File): Promise<{ blob: Blob; ext: s
   return { blob, ext: 'webp', type: 'image/webp' }
 }
 
+/** Audio and video messages share the chat-images bucket. Files are sent as they are (no re-encoding). */
+export const MAX_CHAT_MEDIA = 50 * 1024 * 1024
+const MEDIA_EXT: Record<string, { ext: string; kind: 'audio' | 'video' }> = {
+  'video/mp4': { ext: 'mp4', kind: 'video' },
+  'video/webm': { ext: 'webm', kind: 'video' },
+  'video/quicktime': { ext: 'mov', kind: 'video' },
+  'video/ogg': { ext: 'ogv', kind: 'video' },
+  'audio/mpeg': { ext: 'mp3', kind: 'audio' },
+  'audio/mp3': { ext: 'mp3', kind: 'audio' },
+  'audio/mp4': { ext: 'm4a', kind: 'audio' },
+  'audio/x-m4a': { ext: 'm4a', kind: 'audio' },
+  'audio/aac': { ext: 'aac', kind: 'audio' },
+  'audio/webm': { ext: 'weba', kind: 'audio' },
+  'audio/ogg': { ext: 'ogg', kind: 'audio' },
+  'audio/wav': { ext: 'wav', kind: 'audio' },
+  'audio/x-wav': { ext: 'wav', kind: 'audio' },
+}
+export const CHAT_MEDIA_TYPES = Object.keys(MEDIA_EXT)
+const AUDIO_EXTS = new Set(['mp3', 'm4a', 'aac', 'weba', 'ogg', 'oga', 'wav'])
+const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'm4v', 'ogv'])
+
+/** "audio", "video" or "image", worked out from a stored file name. */
+export function mediaKindOfPath(path: string): 'audio' | 'video' | 'image' {
+  const ext = path.split('.').pop()?.toLowerCase() ?? ''
+  return AUDIO_EXTS.has(ext) ? 'audio' : VIDEO_EXTS.has(ext) ? 'video' : 'image'
+}
+
+/** Checks an audio/video file (or a voice recording) and picks its stored name and type. */
+export function prepareChatMedia(file: Blob & { name?: string }): { blob: Blob; ext: string; type: string; kind: 'audio' | 'video' } {
+  const type = (file.type || '').split(';')[0].toLowerCase()
+  const info = MEDIA_EXT[type]
+  if (!info) throw new Error('Use an MP4, WebM, MOV, MP3, M4A, OGG or WAV file.')
+  if (file.size > MAX_CHAT_MEDIA) throw new Error('That file is too big (50 MB max).')
+  return { blob: file, ext: info.ext, type, kind: info.kind }
+}
+
 export const ART_TYPES = ['image/png', 'image/gif', 'image/webp']
 export const MAX_ART_BYTES = 3 * 1024 * 1024
 

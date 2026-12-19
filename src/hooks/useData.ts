@@ -122,6 +122,64 @@ export function useServerData(server: Server | null, onServerChanged: () => void
   return { channels, members, voice }
 }
 
+export interface VoiceRoom { channelId: string; name: string; users: Profile[] }
+
+/**
+ * Who is in a voice channel right now, in EVERY server you belong to (for the hover preview on the
+ * server list). Returns serverId -> rooms that have people in them. Call reload() when a server says its voice changed.
+ */
+export function useVoiceOverview(userId: string, serverIds: string[]) {
+  const [rooms, setRooms] = useState<Map<string, VoiceRoom[]>>(new Map())
+  const key = serverIds.join()
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const seq = useRef(0)
+
+  const load = useCallback(async () => {
+    const mine = ++seq.current
+    if (!key) return setRooms(new Map())
+    const { data, error } = await supabase
+      .from('voice_participants')
+      .select(`user_id, channel_id, server_id, profile:profiles(${PROFILE})`)
+      .gt('last_seen', new Date(Date.now() - 45_000).toISOString())
+    if (error || !data || mine !== seq.current) return
+    const rows = data as any[]
+    const channelIds = [...new Set(rows.map((r) => r.channel_id as string))]
+    const names = new Map<string, string>()
+    if (channelIds.length > 0) {
+      const ch = await supabase.from('channels').select('id, name').in('id', channelIds)
+      ;(ch.data ?? []).forEach((c: any) => names.set(c.id, c.name))
+    }
+    if (mine !== seq.current) return
+    const byServer = new Map<string, Map<string, VoiceRoom>>()
+    for (const r of rows) {
+      if (!r.profile) continue
+      const server = byServer.get(r.server_id) ?? new Map<string, VoiceRoom>()
+      const room: VoiceRoom = server.get(r.channel_id) ?? { channelId: r.channel_id, name: names.get(r.channel_id) ?? 'Voice channel', users: [] }
+      room.users.push(r.profile as Profile)
+      server.set(r.channel_id, room)
+      byServer.set(r.server_id, server)
+    }
+    setRooms(new Map([...byServer].map(([sid, m]) => [sid, [...m.values()]])))
+  }, [key])
+
+  // Servers report voice changes in bursts, so wait a moment and reload once.
+  const reload = useCallback(() => {
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => void load(), 400)
+  }, [load])
+
+  useEffect(() => {
+    void load()
+    const poll = setInterval(() => void load(), 20_000)
+    return () => {
+      clearInterval(poll)
+      clearTimeout(timer.current)
+    }
+  }, [load, userId])
+
+  return { rooms, reload }
+}
+
 const IDLE_AFTER = 5 * 60_000
 
 /**

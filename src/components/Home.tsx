@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { attempt, check, serverArtUrl } from '../lib/util'
-import { useMutedServers, useMyData, usePresence, useServerData } from '../hooks/useData'
+import { useMutedServers, useMyData, usePresence, useServerData, useVoiceOverview } from '../hooks/useData'
 import { useLive } from '../hooks/useLive'
 import { playFriendSound, playMessageSound, unlockAudioOnFirstTouch } from '../lib/sound'
 import { syncPush } from '../lib/push'
@@ -32,9 +32,10 @@ const STATUS_CHOICES: { value: Status; label: string; hint: string }[] = [
 ]
 
 /** Listens to one server for new messages (so you hear a ding even if you are in another channel). */
-function ServerWatcher({ serverId, onMessage }: { serverId: string; onMessage: (serverId: string, payload: Record<string, any>) => void }) {
+function ServerWatcher({ serverId, onMessage, onVoice }: { serverId: string; onMessage: (serverId: string, payload: Record<string, any>) => void; onVoice: () => void }) {
   useLive(`server:${serverId}`, ({ event, payload }) => {
     if (event === 'message' && payload.op === 'INSERT') onMessage(serverId, payload)
+    if (event === 'voice') onVoice()
   })
   return null
 }
@@ -46,6 +47,8 @@ export default function Home({ userId }: { userId: string }) {
   const [profileId, setProfileId] = useState<string | null>(null)
   const [unread, setUnread] = useState<Set<string>>(new Set())
   const [statusMenu, setStatusMenu] = useState(false)
+  /** The server whose icon you are pointing at, and where to draw its preview. */
+  const [tip, setTip] = useState<{ serverId: string; top: number; left: number } | null>(null)
   const viewRef = useRef(view)
   viewRef.current = view
 
@@ -71,6 +74,7 @@ export default function Home({ userId }: { userId: string }) {
   const data = useMyData(userId, (conversationId, authorId) => {
     const v = viewRef.current
     if (authorId === userId) return
+    void wallet.refresh() // a friend may have just gifted you Soup credits
     const viewing = v.serverId === null && v.conversationId === conversationId
     ding(viewing)
     if (viewing) return
@@ -112,6 +116,7 @@ export default function Home({ userId }: { userId: string }) {
     return engine.playMedia(cmd.kind, cmd.url)
   }
   const wallet = useWallet(userId)
+  const voiceOverview = useVoiceOverview(userId, data.servers.data.map((s) => s.id))
 
   const me = data.profile.data
   const channels = serverData.channels.data
@@ -178,7 +183,7 @@ export default function Home({ userId }: { userId: string }) {
 
   return (
     <div className="flex h-dvh overflow-hidden">
-      {data.servers.data.map((s) => <ServerWatcher key={s.id} serverId={s.id} onMessage={onServerMessage} />)}
+      {data.servers.data.map((s) => <ServerWatcher key={s.id} serverId={s.id} onMessage={onServerMessage} onVoice={voiceOverview.reload} />)}
       {drawer && <div className="fixed inset-0 z-20 bg-black/60 lg:hidden" onClick={() => setDrawer(null)} />}
 
       {/* Server rail + channel list */}
@@ -190,10 +195,16 @@ export default function Home({ userId }: { userId: string }) {
           </button>
           <span className="h-px w-8 shrink-0 bg-line" />
           {data.servers.data.map((s) => (
-            <div key={s.id} className="relative shrink-0">
-              <button title={muted.has(s.id) ? `${s.name} (notifications off)` : s.name} aria-label={s.name} onClick={() => go({ serverId: s.id })} className={`h-12 w-12 cursor-pointer overflow-hidden text-sm font-semibold uppercase transition-all ${view.serverId === s.id ? 'rounded-2xl bg-accent text-white' : 'rounded-3xl bg-side hover:rounded-2xl hover:bg-accent'}`}>
+            <div key={s.id} className="relative shrink-0" onMouseLeave={() => setTip(null)}>
+              <button
+                aria-label={s.name}
+                onMouseEnter={(e) => { const r = e.currentTarget.getBoundingClientRect(); setTip({ serverId: s.id, top: r.top + r.height / 2, left: r.right + 10 }) }}
+                onFocus={(e) => { const r = e.currentTarget.getBoundingClientRect(); setTip({ serverId: s.id, top: r.top + r.height / 2, left: r.right + 10 }) }}
+                onBlur={() => setTip(null)}
+                onClick={() => { setTip(null); go({ serverId: s.id }) }} className={`h-12 w-12 cursor-pointer overflow-hidden text-sm font-semibold uppercase transition-all ${view.serverId === s.id ? 'rounded-2xl bg-accent text-white' : 'rounded-3xl bg-side hover:rounded-2xl hover:bg-accent'}`}>
                 {s.icon_path ? <img src={serverArtUrl(s.icon_path)!} alt="" className="h-full w-full object-cover" /> : s.name.split(/\s+/).map((w) => [...w][0]).slice(0, 2).join('')}
               </button>
+              {(voiceOverview.rooms.get(s.id)?.length ?? 0) > 0 && <span aria-hidden className="pointer-events-none absolute -bottom-0.5 -left-0.5 rounded-full bg-rail px-0.5 text-[10px] leading-4">🔊</span>}
               {muted.has(s.id) && <span aria-hidden title="Notifications off" className="pointer-events-none absolute -right-0.5 -bottom-0.5 rounded-full bg-rail px-0.5 text-[10px] leading-4">🔕</span>}
             </div>
           ))}
@@ -344,7 +355,7 @@ export default function Home({ userId }: { userId: string }) {
         ) : inQuests ? (
           <QuestsView credits={wallet.credits} onCredits={wallet.setCredits} />
         ) : (
-          <FriendsView userId={userId} friends={data.friends.data} online={online} onMessage={openDm} onProfile={setProfileId} onChanged={() => void data.friends.reload()} />
+          <FriendsView userId={userId} friends={data.friends.data} online={online} onMessage={openDm} onProfile={setProfileId} onChanged={() => void data.friends.reload()} credits={wallet.credits} onCredits={wallet.setCredits} />
         )}
       </main>
 
@@ -363,6 +374,33 @@ export default function Home({ userId }: { userId: string }) {
           <span className="block text-xs text-muted">Daily login bonus. See you tomorrow!</span>
         </button>
       )}
+
+      {tip && (() => {
+        const s = data.servers.data.find((x) => x.id === tip.serverId)
+        if (!s) return null
+        const rooms = voiceOverview.rooms.get(s.id) ?? []
+        return (
+          <div role="tooltip" data-testid="server-tip" className="pointer-events-none fixed z-[60] w-56 -translate-y-1/2 rounded-lg border border-line bg-raised p-3 text-sm shadow-2xl" style={{ top: tip.top, left: tip.left }}>
+            <div className="truncate font-semibold">{s.name}</div>
+            {muted.has(s.id) && <div className="text-xs text-muted">🔕 Notifications off</div>}
+            {rooms.length === 0 ? (
+              <div className="mt-1 text-xs text-muted">Nobody in voice right now</div>
+            ) : (
+              rooms.map((room) => (
+                <div key={room.channelId} className="mt-2">
+                  <div className="truncate text-xs font-semibold tracking-wide text-muted uppercase">🔊 {room.name}</div>
+                  {room.users.map((u) => (
+                    <div key={u.id} className="mt-1 flex items-center gap-2">
+                      <Avatar user={u} size={20} />
+                      <span className="truncate text-xs">{u.username}</span>
+                    </div>
+                  ))}
+                </div>
+              ))
+            )}
+          </div>
+        )
+      })()}
 
       {profileId && (
         <ProfileDialog
